@@ -24,7 +24,11 @@ const lo = (hbCfg.interval_minutes - hbCfg.jitter_minutes) * 60000;
 const hi = (hbCfg.interval_minutes + hbCfg.jitter_minutes) * 60000;
 eq(s.nextIntervalMs(hbCfg, () => 0), lo, 'random=0 → 下界');
 eq(s.nextIntervalMs(hbCfg, () => 1), hi, 'random=1 → 上界');
-eq(s.nextIntervalMs(hbCfg, () => 0.5), 45 * 60000, 'random=0.5 → 中值 45 分钟');
+// ★ 2026-12-01 修（子智能体发现：测试硬编码过时）：
+//   配置默认节律已改成 150±30 分钟（2026-11-30 主人要求），
+//   而这里还写着 45 —— 从配置推导中值，以后改配置不用再改测试。
+const midMs = hbCfg.interval_minutes * 60000;
+eq(s.nextIntervalMs(hbCfg, () => 0.5), midMs, `random=0.5 → 中值 ${hbCfg.interval_minutes} 分钟`);
 // jitter 大于 base 时不得低于 5 分钟
 const wildCfg = { interval_minutes: 2, jitter_minutes: 10 };
 eq(s.nextIntervalMs(wildCfg, () => 0), s.MIN_INTERVAL_MS, 'jitter 过大 → 钳到 5 分钟');
@@ -34,8 +38,8 @@ for (let i = 0; i < 200; i += 1) {
   ok(ms >= s.MIN_INTERVAL_MS && ms >= lo && ms <= hi, `第 ${i} 次随机间隔在 [${lo},${hi}]`);
 }
 // 坏随机源兜底
-eq(s.nextIntervalMs(hbCfg, () => NaN), 45 * 60000, 'NaN 随机 → 取中值');
-eq(s.nextIntervalMs(hbCfg, () => { throw new Error('x'); }), 45 * 60000, '抛错随机 → 取中值（不抛）');
+eq(s.nextIntervalMs(hbCfg, () => NaN), midMs, 'NaN 随机 → 取中值');
+eq(s.nextIntervalMs(hbCfg, () => { throw new Error('x'); }), midMs, '抛错随机 → 取中值（不抛）');
 
 /* ── 2. hhmm 解析 ── */
 assert.deepEqual(s.hhmmOf('03:00'), { hour: 3, minute: 0 }, '03:00 解析'); checks += 1;

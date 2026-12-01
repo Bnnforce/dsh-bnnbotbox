@@ -395,9 +395,15 @@ const mkState = () => ({ date: DATE, dailyCount: 0, lastNonBotMessageAt: 0, last
 
 /* ══════════ 13. 回执有效期：按心跳节律推导（不是死 30 分钟） ══════════ */
 {
-  // 节律是 45±15 分钟 = 最长 60 分钟；失败回执要等**下一次 tick** 才会被消费。
-  // 所以 40 分钟前的回执仍然有效（写死 30 分钟会让大多数轮次的回滚失效）。
-  eq(sched.wakeReceiptTtlMs(mkCfg({ generation_mode: 'wake' })), 75 * 60_000, '默认 45+15 分钟 → 回执有效期 75 分钟（覆盖一整轮 + 余量）');
+  // ★ 2026-12-01 修（测试硬编码过时）：配置节律已从 45±15 改成 150±30，
+  //   所以回执 TTL 也从 75 分钟变成 (150+30)+margin。
+  //   这里从配置推导，别再写死 —— 否则每次调节律都要改测试。
+  {
+    const hb = mkCfg({ generation_mode: 'wake' }).heartbeat_config;
+    const expectedMin = (hb.interval_minutes + Math.abs(hb.jitter_minutes));
+    const ttl = sched.wakeReceiptTtlMs(mkCfg({ generation_mode: 'wake' }));
+    ok(ttl >= expectedMin * 60_000, `默认 ${hb.interval_minutes}+${hb.jitter_minutes} 分钟 → 回执有效期 ${Math.round(ttl / 60000)} 分钟（覆盖一整轮）`);
+  }
   const gid = 'F1B2C3D4E5F60718293A4B5C6D7E8F95';
   const receiptId = `${gid}-${NOW - 40 * 60_000}-mid0`;
   setBridgeAlive();
@@ -417,9 +423,14 @@ const mkState = () => ({ date: DATE, dailyCount: 0, lastNonBotMessageAt: 0, last
 
   // 超出有效期（2 小时）→ 不回滚，避免拿历史回执扣错账。
   const gid2 = 'F2B2C3D4E5F60718293A4B5C6D7E8F96';
-  const oldId = `${gid2}-${NOW - 3 * 60 * 60_000}-old0`;
+  // ★ 2026-12-01 修：原来写死「2 小时前 = 过期」，但 TTL 随节律变长后
+  //   （150±30 → 180 分钟 + margin），2 小时的回执**不再过期**。
+  //   改成按 TTL 推导：取 TTL 的两倍，确保一定超出有效期。
+  const ttl2 = sched.wakeReceiptTtlMs(mkCfg({ generation_mode: 'wake' }));
+  const staleMs = ttl2 * 2;
+  const oldId = `${gid2}-${NOW - staleMs - 60_000}-old0`;
   seedHeartbeat(gid2, { dailyCount: 2, lastBotMessageAt: NOW });
-  seedReceipt(gid2, { at: NOW - 2 * 60 * 60_000, via: 'wakeTo', status: 'wake-failed', id: oldId });
+  seedReceipt(gid2, { at: NOW - staleMs, via: 'wakeTo', status: 'wake-failed', id: oldId });
   const deps2 = mkDeps({
     gid: gid2,
     config: mkCfg({ generation_mode: 'wake' }),

@@ -397,7 +397,8 @@ const silent = { info: () => {}, warn: () => {} };
   const hi = (hbCfg.interval_minutes + hbCfg.jitter_minutes) * MIN;
   eq(schedulerMod.nextIntervalMs(hbCfg, () => 0), lo, 'random=0 → 下界');
   eq(schedulerMod.nextIntervalMs(hbCfg, () => 1), hi, 'random=1 → 上界');
-  eq(schedulerMod.nextIntervalMs(hbCfg, () => 0.5), 45 * MIN, 'random=0.5 → 中值');
+  // ★ 2026-12-01 修：配置节律已改成 150±30，从配置推导中值（别再硬编码）
+  eq(schedulerMod.nextIntervalMs(hbCfg, () => 0.5), hbCfg.interval_minutes * MIN, `random=0.5 → 中值 ${hbCfg.interval_minutes} 分钟`);
   for (const r of [0, 0.1, 0.37, 0.5, 0.9, 1]) {
     eq(schedulerMod.nextIntervalMs(hbCfg, () => r), heartbeat.nextIntervalMs(hbCfg, () => r), 'P2-3：r=' + r + ' 两份实现逐点一致');
   }
