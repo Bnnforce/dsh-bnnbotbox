@@ -251,7 +251,24 @@ window.__ModuleLoader__.load({
             `读不到配置：${state.error}`));
       }
 
-      /** 单个字段的控件。按 kind 决定用 checkbox / number / text。 */
+      /**
+       * 把毫秒格式化成可读文本（用于「默认 X」提示）。
+       *
+       * ★ 2026-12-02：配合 duration 控件 —— 主人要求「时间用恰当单位」。
+       * @param {number} ms
+       * @returns {string}
+       */
+      const fmtDur = (ms) => {
+        const n = Number(ms);
+        if (!Number.isFinite(n) || n <= 0) return '—';
+        if (n % 86400000 === 0) return `${n / 86400000} 天`;
+        if (n % 3600000 === 0) return `${n / 3600000} 小时`;
+        if (n % 60000 === 0) return `${n / 60000} 分钟`;
+        if (n % 1000 === 0) return `${n / 1000} 秒`;
+        return `${n} ms`;
+      };
+
+      /** 单个字段的控件。按 kind 决定用 checkbox / number / duration / text。 */
       const renderControl = (f) => {
         const value = draft[f.key];
         if (f.kind === 'boolean') {
@@ -280,6 +297,57 @@ window.__ModuleLoader__.load({
             h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)' } },
               (f.min !== undefined && f.max !== undefined ? `${f.min} ~ ${f.max}` : '')
               + (f.unit ? ` ${f.unit}` : '')));
+        }
+
+        // ★★ 2026-12-02 新增（主人要求「时间用恰当单位，不要全是 ms」）：
+        //   duration = 「数字 + 单位下拉」。值仍以 ms 存，界面上显示可读单位。
+        //   例：21600000 显示成 `6 小时`，右侧灰字补充 `= 21600000 ms`。
+        if (f.kind === 'duration' && Array.isArray(f.units) && f.units.length) {
+          const units = f.units;
+          const raw = Number(value);
+          // ★ 从**大到小**试，选第一个「整除且在范围内」的单位。
+          //   21600000 → 6 小时（不是 360 分钟）；86400000 → 1 天（不是 24 小时）。
+          //   顺序很重要：从小到大试会先撞上 minute。
+          let pick = units[1] || units[0];
+          {
+            const desc = [...units].sort((a, b) => b.ms - a.ms);
+            for (const u of desc) {
+              if (!Number.isFinite(raw) || raw <= 0) break;
+              const n = raw / u.ms;
+              if (raw % u.ms === 0 && n >= (u.min || 1) && n <= (u.max || Infinity)) { pick = u; break; }
+            }
+          }
+          const shown = Number.isFinite(raw) && raw > 0 ? raw / pick.ms : '';
+          const setDur = (num, unit) => {
+            const n = Number(num);
+            if (!Number.isFinite(n) || n <= 0) { set(f.key, f.min || 60000); return; }
+            set(f.key, Math.round(n * unit.ms));
+          };
+          return h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' } },
+            h('input', {
+              type: 'number',
+              value: shown,
+              min: pick.min || 1,
+              max: pick.max,
+              step: 1,
+              'aria-label': f.label,
+              disabled: saving,
+              onChange: (e) => setDur(e.target.value, pick),
+              style: { ...S.input, marginTop: 0, flex: '0 0 100px' },
+            }),
+            h('select', {
+              'aria-label': f.label + ' 单位',
+              disabled: saving,
+              value: pick.id,
+              onChange: (e) => {
+                const nu = units.find((u) => u.id === e.target.value) || pick;
+                setDur(shown === '' ? (f.default || 6) : shown, nu);
+              },
+              style: { ...S.input, marginTop: 0, flex: '0 0 90px', cursor: 'pointer' },
+            }, units.map((u) => h('option', { key: u.id, value: u.id }, u.label))),
+            h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)' } },
+              (Number.isFinite(raw) && raw > 0 ? `= ${raw} ms` : '')
+              + (f.default ? `　默认 ${fmtDur(f.default)}` : '')));
         }
         return h('input', {
           type: 'text',
