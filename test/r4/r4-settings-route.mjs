@@ -55,6 +55,27 @@ const t1 = settingsToken();
 const t2 = settingsToken();
 ok(t1 === t2 && t1.length > 10, '口令跨调用稳定（模拟插件重启后仍可用）');
 
+// ── 口令必须**落盘**，否则引擎重启就换值 ⇒ 已加载的设置页永远 403（2026-12-02 真机事故）
+{
+  const { existsSync, readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { homedir } = await import('node:os');
+  const home = process.env.DSH_HOME || join(homedir(), '.dsh');
+  const file = join(home, 'data', 'dsh-anti-ai-persona', 'state', 'settings-token.txt');
+  ok(existsSync(file), '口令已落盘（' + file + '）');
+  const onDisk = existsSync(file) ? readFileSync(file, 'utf8').trim() : '';
+  ok(onDisk === t1, '磁盘上的口令 == 当前口令');
+  ok(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(onDisk), '磁盘口令是合法 UUID');
+
+  // 模拟「引擎重启」：清掉进程内缓存，重新取 —— 必须还是同一个值
+  const slot = Symbol.for('dsh-bnnbotbox.settings-token');
+  const before = globalThis[slot];
+  delete globalThis[slot];
+  const afterRestart = settingsToken();
+  ok(afterRestart === t1, '★ 模拟引擎重启后口令不变（这是页面不刷新也能用的前提）');
+  globalThis[slot] = before;
+}
+
 console.log('=== handler');
 let saved = null;
 const handler = createHandler({

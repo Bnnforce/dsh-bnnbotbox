@@ -29,6 +29,22 @@ window.__ModuleLoader__.load({
     let handshaken = '';
 
     /**
+     * ★ 2026-12-02 修：注入的全局口令可能**过期**（引擎重启后服务端换值，页面还是旧值）。
+     *
+     *   旧逻辑：token() 优先返回 window 全局，只要它有值就**永远不握手**。
+     *   结果：引擎重启后设置页一直 403「缺少有效令牌」，必须手动刷页面。
+     *
+     *   现在：一旦握手成功过，就**以握手值为准**（它是服务端当下的真值）；
+     *         window 全局只当「首屏省一次请求」的快速路径。
+     *   配合 403 时的强制重新握手（见 request()），页面不刷新也能自愈。
+     */
+    function token() {
+      if (handshaken) return handshaken;          // 握手值最新，优先
+      if (typeof window !== 'undefined' && window[TOKEN_GLOBAL]) return window[TOKEN_GLOBAL];
+      return '';
+    }
+
+    /**
      * 上一次保存的结果，**存在模块级**。
      *
      * 因为保存会让宿主重启插件，客户端模块随之重新求值、组件重新挂载 ——
@@ -37,21 +53,23 @@ window.__ModuleLoader__.load({
      */
     let lastResult = null;
 
-    /** 同步取已知口令（不发起网络请求）。 */
-    function token() {
-      if (typeof window !== 'undefined' && window[TOKEN_GLOBAL]) return window[TOKEN_GLOBAL];
-      return handshaken;
-    }
-
     /**
-     * 确保拿到口令：优先全局变量，取不到就同源握手换一个。
+     * 确保拿到口令：优先已知值，取不到就同源握手换一个。
      *
      * 背景（2026-11-26 真机）：设置页曾显示「读不到配置：缺少有效令牌」——
      * HTML 注入在某些宿主上不生效，但端点本身是好的。加这条兜底后不会再卡住。
+     *
+     * ★ 2026-12-02 加 `force`：收到 403 时强制重新握手。
+     *   注入的全局值可能是**上一次引擎启动时**的旧口令，页面不刷新就一直错。
+     *
+     * @param {boolean} [force] 忽略已有值，强制向服务端要一个新的
+     * @returns {Promise<string>}
      */
-    async function ensureToken() {
-      const t = token();
-      if (t) return t;
+    async function ensureToken(force) {
+      if (!force) {
+        const t = token();
+        if (t) return t;
+      }
       try {
         const res = await fetch(HANDSHAKE, { method: 'GET', cache: 'no-store' });
         if (!res.ok) return '';
@@ -66,7 +84,14 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function request(method, patch) {
+    /**
+     * 发一次请求（内部函数，不做重试）。
+     * @param {string} method
+     * @param {object} [patch]
+     * @param {string} tk
+     * @returns {Promise<{status:number, data:object}>}
+     */
+    async function fetchOnce(method, patch, tk) {
       /*
        * 保存会让宿主重启插件 ⇒ 响应可能永远回不来。
        * 所以自己带超时：超时也当作「已提交」，而不是让人对着「保存中…」干等。
@@ -74,8 +99,6 @@ window.__ModuleLoader__.load({
       const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
       let res;
-        // 口令优先取注入的全局变量，取不到就同源握手（2026-11-26）
-        const tk = await ensureToken();
       try {
         res = await fetch(API, {
           method,
@@ -85,7 +108,7 @@ window.__ModuleLoader__.load({
         });
       } catch (err) {
         if (err && err.name === 'AbortError') {
-          return { ok: true, pending: true, saved: patch, note: '已提交，插件正在重启（本地等待超时）' };
+          return { status: 202, data: { ok: true, pending: true, saved: patch, note: '已提交，插件正在重启（本地等待超时）' } };
         }
         throw err;
       } finally {
@@ -97,12 +120,34 @@ window.__ModuleLoader__.load({
       } catch {
         throw new Error(`HTTP ${res.status}（响应不是 JSON）`);
       }
+      return { status: res.status, data };
+    }
+
+    /**
+     * 发请求；**403 时自动重新握手并重试一次**（2026-12-02）。
+     *
+     * 为什么必须重试而不是只报错：
+     *   引擎重启后服务端口令变了，页面里的注入值还是旧的。
+     *   旧逻辑收到 403 就清 handshaken（本来就是空的）然后抛错 ——
+     *   用户只能刷新页面。现在强制握手一次、换新口令重试，页面不刷新也能自愈。
+     */
+    async function request(method, patch) {
+      let tk = await ensureToken();
+      let out = await fetchOnce(method, patch, tk);
+
+      if (out.status === 403) {
+        // 口令对不上：强制向服务端要当前值，重试一次
+        tk = await ensureToken(true);
+        if (tk) out = await fetchOnce(method, patch, tk);
+      }
+
+      const { status, data } = out;
       // 202 = 已提交、插件正在重启：这是成功，不是错误
-      if (res.status === 202 && data && data.ok) return data;
-      if (!res.ok || data.ok === false) {
+      if (status === 202 && data && data.ok) return data;
+      if (status >= 400 || data.ok === false) {
         // 口令可能随插件重启轮换 → 清缓存，下次重新握手
         handshaken = '';
-        throw new Error(data.error || `HTTP ${res.status}`);
+        throw new Error(data.error || `HTTP ${status}`);
       }
       return data;
     }
