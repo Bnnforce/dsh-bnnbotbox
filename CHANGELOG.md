@@ -4,6 +4,72 @@
 
 ---
 
+## [3.14.0] - 2026-12-03
+
+### Fixed — 设置面板五处真 bug（逐字段写测试时全部暴露）
+
+对 54 个设置项逐个做「写入 → 读回 → 比对」测试，暴露出 5 个问题，全部修复：
+
+#### ① memory 字段永远存不进去（最严重）
+
+`save()` 把 `source: 'memory'` 的字段写进 `next.memory = {...}`（嵌套），
+但 `config.js` 的 `resolveConfig` 是 `resolvePersona(input)` / `resolveMemory(input)` ——
+**两个都只读顶层 input**，根本不看 `input.memory`。
+
+后果：
+- 面板显示「保存成功」，patch yml 里也确实写了，但读回来是旧值
+- 每保存一次就多一层 `memory:` 嵌套，越滚越脏
+- 实测 patch yml 里同时存在顶层 `maintenanceEveryMs: 21600000` 和
+  嵌套 `memory: { maintenanceEveryMs: 10800000 }`，读取走顶层 ⇒ 永远读旧值
+
+修法：所有字段**一律写顶层**，并主动 `delete next.memory` 清掉历史污染。
+`source: 'memory'` 只表示「这个键归 memory 模块管」，不是「要写到嵌套对象里」。
+
+#### ② 保存后读回旧值（readResolved 用的是启动快照）
+
+`installSettingsRoute(ctx, () => resolveConfigFn(rawConfig ?? {}))` ——
+`rawConfig` 是 `apply()` 那一刻的入参快照，`configEditor.edit()` 写盘后它不会更新。
+
+试过但**不可行**的两条路（记下来免得下次再试）：
+- `ctx.get('configEditor').read(entry)` —— configEditor **只有 edit()，没有 read()**
+- `ctx.fiber.entry.options.config` —— 实测不随 configEditor 写入更新
+
+最终方案：新增 `lib/live-config.js`，**直接读磁盘 `cordis.patch.yml`**（configEditor 写的唯一落盘位置），
+用极简 YAML 子集解析器抠出本插件那段 config，合并到快照上。读不到就回退快照。
+
+#### ③ duration 类型字段写不进去
+
+`sanitizePatch` 只认 `boolean` / `number` / 其它一律当 string，
+于是 `kind: 'duration'`（`maintenanceEveryMs`，值本来就是毫秒数）落进 string 分支
+⇒ 报「维护间隔 必须是字符串」。
+
+修法：`duration` 按毫秒数值处理，与 `number` 同规则（含 min/max 校验）。
+
+#### ④ 数组型字段读出来再存回去必失败
+
+`distillGroupIds` / `autoCardIgnoreNames` 的**存储形态是数组**，
+`pickFields` 原样返回 `[]`，前端文本框拿到数组渲染不出来；
+写回时 `typeof [] !== 'string'` ⇒ 报「必须是字符串」。
+
+修法：加 `array: true` 标记，`pickFields` 输出逗号字符串、`sanitizePatch` 接受
+数组或逗号字符串并统一存成数组，形成闭环。
+
+#### ⑤ 数值上限比 schema 默认值还小
+
+`writeMaxBytesPerEntry` 的 `FIELDS.max` 是 20000，而 config schema 默认值是 **65536**
+⇒ 面板显示得出来却存不回去。上限改为 262144。
+
+### Added
+
+- `lib/live-config.js`：磁盘配置读取（含极简 YAML 解析、失败回退）
+- 测试从 50 条涨到 **67 条**，新增：duration 类型 / 数组双向转换 / pickFields 渲染 /
+  所有 number 字段默认值在范围内 / memory 字段写顶层
+
+### 验证
+
+- 逐字段写测试：**54/54 通过**（修复前 50 通过 4 失败）
+- 改值往返测试：**8/8 通过**（修复前 4/8）
+- 全量测试：`npm test` 18/18、`test/r4/*` 全绿（settings-route 67/67）
 ## [3.13.0] - 2026-12-02
 
 ### Fixed — 设置页「读不到配置：缺少有效令牌」（真机事故）

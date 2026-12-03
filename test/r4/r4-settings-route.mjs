@@ -76,6 +76,84 @@ ok(t1 === t2 && t1.length > 10, '口令跨调用稳定（模拟插件重启后�
   globalThis[slot] = before;
 }
 
+// ── 三个真 bug 的回归（2026-12-03 逐字段写测试时暴露）─────────────────
+console.log('=== 字段类型校验（duration / array / 上限）');
+{
+  // ① duration 类型必须接受 number（旧实现落进 string 分支直接报错）
+  const dur = FIELDS.find((f) => f.kind === 'duration');
+  ok(Boolean(dur), '存在 duration 类型字段（' + (dur?.key || '无') + '）');
+  if (dur) {
+    const r1 = sanitizePatch({ [dur.key]: 21600000 });
+    ok(r1.ok && r1.patch[dur.key] === 21600000, '★ duration 接受 number（旧实现报「必须是字符串」）');
+    const r2 = sanitizePatch({ [dur.key]: '3600000' });
+    ok(r2.ok && r2.patch[dur.key] === 3600000, 'duration 接受数字字符串');
+    const r3 = sanitizePatch({ [dur.key]: 'abc' });
+    ok(!r3.ok, 'duration 拒绝非数字');
+  }
+
+  // ② 数组型字段：读出来是逗号字符串，写回去要能转回数组
+  const arrFields = FIELDS.filter((f) => f.array === true);
+  ok(arrFields.length >= 2, '至少 2 个数组字段（实际 ' + arrFields.length + '）');
+  for (const f of arrFields) {
+    const r1 = sanitizePatch({ [f.key]: 'a,b,c' });
+    ok(r1.ok && Array.isArray(r1.patch[f.key]) && r1.patch[f.key].length === 3,
+      '★ ' + f.key + ' 逗号字符串 → 数组（旧实现报「必须是字符串」）');
+    const r2 = sanitizePatch({ [f.key]: ['x', 'y'] });
+    ok(r2.ok && Array.isArray(r2.patch[f.key]), f.key + ' 直接传数组也接受');
+    const r3 = sanitizePatch({ [f.key]: '' });
+    ok(r3.ok && Array.isArray(r3.patch[f.key]) && r3.patch[f.key].length === 0,
+      f.key + ' 空字符串 → 空数组（= 全部）');
+  }
+
+  // ③ pickFields 要把数组渲染成逗号字符串给前端
+  const arrKey = arrFields[0]?.key;
+  if (arrKey) {
+    const picked2 = pickFields({ memory: { [arrKey]: ['g1', 'g2'] } });
+    ok(typeof picked2[arrKey] === 'string' && picked2[arrKey] === 'g1,g2',
+      '★ pickFields 把数组渲染成逗号字符串（旧实现给前端 [] 渲染不出来）');
+  }
+
+  // ④ 所有 number 字段的当前默认值都必须在 [min,max] 内（防「显示得出来却存不回去」）
+  const { Config: PConfig } = await import('../../lib/config.js');
+  void PConfig;
+  const resolved2 = (await import('../../lib/config.js')).resolveConfig({});
+  const picked3 = pickFields(resolved2);
+  let outOfRange = [];
+  for (const f of FIELDS) {
+    if (f.kind !== 'number') continue;
+    const v = picked3[f.key];
+    if (typeof v !== 'number') continue;
+    if (f.min !== undefined && v < f.min) outOfRange.push(f.key + ' < ' + f.min);
+    if (f.max !== undefined && v > f.max) outOfRange.push(f.key + ' > ' + f.max);
+  }
+  ok(outOfRange.length === 0, '★ 所有 number 字段默认值都在范围内（否则写不回去）', outOfRange.join(', '));
+}
+
+// ── 真 bug 回归：memory 字段必须写顶层，不能嵌套 config.memory ─────────────
+//   2026-12-03 实测：旧实现写 next.memory = {...}，但 config.js 的 resolveConfig
+//   只读顶层 input ⇒ 存进去的永远读不回来（面板显示「保存成功」但值不变）。
+console.log('=== memory 字段写入位置');
+{
+  let captured = null;
+  const h = createHandler({
+    readResolved: () => ({ enabled: true, autoJudgeRate: 0.15, distillMaxMessages: 50 }),
+    save: async (fn) => { captured = fn({ enabled: true, autoJudgeRate: 0.15, distillMaxMessages: 50 }); },
+    token: settingsToken(),
+  });
+  const res2 = mkRes();
+  await h(mkReq({ method: 'POST', body: JSON.stringify({ patch: { distillMaxMessages: 80 } }) }), res2);
+  ok(res2.status === 200, 'memory 字段保存返回 200');
+  ok(captured !== null, 'save 被调用');
+  if (captured) {
+    ok(captured.distillMaxMessages === 80,
+      '★ memory 字段写在**顶层**（旧实现写进 config.memory ⇒ resolveConfig 读不到）',
+      JSON.stringify({ 顶层: captured.distillMaxMessages, 嵌套: captured.memory?.distillMaxMessages }));
+    ok(captured.memory === undefined,
+      '★ 不产生 config.memory 嵌套块（旧实现每存一次多一层，越滚越脏）',
+      JSON.stringify(captured.memory));
+  }
+}
+
 console.log('=== handler');
 let saved = null;
 const handler = createHandler({
@@ -116,10 +194,13 @@ ok(res.status === 400, '空补丁 → 400');
 
 res = mkRes();
 await handler(mkReq({ method: 'POST', body: JSON.stringify({ patch: { autoCardEnabled: false } }) }), res);
-// ★ 2026-11-25：autoCardEnabled 是 memory 侧字段，现在按来源写进 config.memory
-//   （见 settings-route 的 source 分流）。旧断言只看顶层，已随实现更新。
-ok(res.status === 200 && saved && saved.memory && saved.memory.autoCardEnabled === false,
-  'POST → 调用 save（memory 字段写入 config.memory）');
+// ★★ 2026-12-03 改：断言从「写进 config.memory」翻转为「写顶层」。
+//   原断言断的是 2026-11-25 的错误实现 —— 那个实现把 memory 字段塞进
+//   config.memory 嵌套对象，而 config.js 的 resolveConfig 只读顶层 input
+//   ⇒ 存进去的永远读不回来（真 bug，见上面「memory 字段写入位置」那组断言）。
+//   现在统一写顶层，断言跟着改，否则测试会锁死错误行为。
+ok(res.status === 200 && saved && saved.autoCardEnabled === false,
+  'POST → 调用 save（memory 字段写**顶层**，不是 config.memory）');
 ok(saved.enabled === true && saved.memorySubdir === 'm', 'POST 保留未改动字段（浅合并语义正确）');
 
 console.log('=== 安装（假 ctx，验证 inject 路径）');
