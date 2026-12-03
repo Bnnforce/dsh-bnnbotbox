@@ -4,6 +4,47 @@
 
 ---
 
+## [3.15.0] - 2026-12-03
+
+### Added — L1 功能总开关（按《插件开关规范》实现）
+
+`enabled: false` 现在的语义是**停掉一切业务**，只保留设置面板。
+
+之前的行为是「只让 persona/memory 模块不启动」，但**任务中心的 9 个任务配置还在**
+⇒ 每 tick 判定到期 ⇒ 每次都写一条 `unknown-run` 跳过日志。
+
+实测证据（关掉 enabled 后的当天）：
+
+| 任务 | 空转次数 |
+|---|---|
+| `plugin-r4-own-time` | 47 |
+| `plugin-life-stream` | 21 |
+| `plugin-memory-callback` | 15 |
+| `plugin-r4-heartbeat` | 13 |
+
+纯烧 FUSE 写盘，零诊断价值。
+
+### 修法（四件事，缺一不可）
+
+1. **主动摘除任务中心执行器** —— 新增 `unregisterPluginTasks()`，
+   从 `globalThis[Symbol.for('dsh.taskcenter.registry.v1')]` 里删掉本插件的 8 个 run 键
+2. **设置面板无条件挂载** —— 用模块级 `settingsRouteInstalled` 防重复注册
+   （`installSettingsRoute` 内部的 `installed` 是局部变量，两次调用会各自注册 ⇒ duplicate route）
+3. **业务逻辑全部在 enabled 之后** —— persona/memory/ensureDefaultPersona 都不执行
+4. **路径桥照写** —— 扩展包要靠它定位数据，关掉插件也不能让它们瞎猜
+
+### 验证
+
+新增 `test/r4/r4-master-switch.mjs`（6 条断言）：
+- `apply` 返回 `undefined`（cordis 要求，返回对象会被当 effect 抛 TypeError）
+- 任务执行器全部摘除
+- persona/memory 模块未启动
+- `enabled=true` 不走关闭分支
+
+### 相关
+
+- 规范文档：`Bot/文档/开发手册/插件开关规范.md`
+- 同批修的 `zz-central-scheduler.mjs`：`unknown-run` 不再写 journal（只 warn 一次）
 ## [3.14.0] - 2026-12-03
 
 ### Fixed — 设置面板五处真 bug（逐字段写测试时全部暴露）
