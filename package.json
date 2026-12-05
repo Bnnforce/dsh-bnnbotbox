@@ -1,6 +1,6 @@
 {
   "name": "dsh-bnnbotbox",
-  "version": "3.15.0",
+  "version": "3.16.0",
   "description": "QQ bot 人格与记忆一体化插件：四维情绪、生活联动、心跳主动开口、群记忆卡片、画像抽取。为 DeepSeek Harness 设计。",
   "type": "module",
   "main": "lib/index.js",
@@ -22,7 +22,6 @@
   "files": [
     "lib/**/*.js",
     "assets/**",
-    "client/**",
     "cordis.patch.yml",
     "README.md",
     "PRIVACY.md",
@@ -30,7 +29,8 @@
     "LICENSE",
     "CHANGELOG.md",
     "THIRD-PARTY-NOTICES.md",
-    "THIRD-PARTY.md"
+    "THIRD-PARTY.md",
+    "client/**"
   ],
   "scripts": {
     "test": "node test/run-all.mjs",

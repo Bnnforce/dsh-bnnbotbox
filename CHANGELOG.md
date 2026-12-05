@@ -4,6 +4,77 @@
 
 ---
 
+## [3.16.0] - 2026-12-05
+
+### 修复 — 设置面板在 `enabled: false` 时消失
+
+**现象**：L1 总开关关闭后，宿主端点 `/bnnbotbox/handshake` 仍返回 200，
+但**浏览器里的设置页 UI 不出现**。
+
+「只测端点会以为没问题。端点通 ≠ UI 出现。」
+
+### 根因
+
+DSH 的客户端模块加载器：
+
+```js
+// @deepseek-ai/dsh-client-modules/lib/index.js
+for (const entry of entries) {
+  if (entry.fiber === void 0 || entry.disabled) continue;   // 跳过
+}
+```
+
+`enabled: false` 时 `apply()` 提前 `return` ⇒ fiber 未建立 ⇒ 客户端模块被跳过。
+
+「业务全停 + 面板保留」需要同时满足：业务不执行（要 return）、fiber 要建立（不能 return）。
+**这两条互斥。**
+
+### 修法
+
+按官方规范（`dsh-doc/references/ui-plugin.md`）重排 `apply()` 顺序：
+
+```js
+export function apply(ctx, rawConfig) {
+  // ① 先挂面板（无条件，在 enabled 判断之前）
+  ensureSettingsRoute(ctx, rawConfig, logger);
+
+  // ② 再判开关
+  if (!masterEnabled) {
+    logger.info('业务全停，面板由上面的调用保证可用');
+    return;
+  }
+
+  // ③ 业务…
+}
+```
+
+### 顺带修正
+
+**设置面板端点与 UI 重新合并进本包**（此前试验性拆成 `dsh-bnnbotbox-ui`，已撤回）。
+官方规范是「一个包 = 两个组件」：
+
+```
+dsh-bnnbotbox/
+├── index.js          ← 宿主：业务 + HTTP 端点
+├── client.js         ← UI：设置页面板
+└── package.json      ← dsh.client + exports["./client"]
+```
+
+### 实机验证
+
+| 场景 | 业务包 | UI 端点 | 配置读取 |
+|---|---|---|---|
+| 业务开 | `enabled: true` | 200 ✅ | 54 项 / 7 分组 ✅ |
+| **业务关** | **`enabled: false`** | **200 ✅** | **54 项 / 7 分组 ✅** |
+
+### 踩过的坑（已写进 `插件开关规范.md` 第十一节）
+
+1. 路由注册必须 `webCtx.effect(() => register({...}))` —— 直接 register 会被立刻清理
+2. 必须传对象 `{ kind:'exact', path, handler }`，位置参数不生效
+3. 同源判定不能「没 Origin 就拒」—— 真正的防线是令牌
+4. `client.js` 的 `id` 必须精确等于包名
+
+---
 ## [3.15.0] - 2026-12-03
 
 ### Added — L1 功能总开关（按《插件开关规范》实现）

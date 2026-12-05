@@ -1,17 +1,18 @@
 /**
- * 设置页（客户端）
+ * 设置页（客户端）—— dsh-bnnbotbox-ui
  *
  * 这是要在浏览器里跑的模块，必须按 DSH 的客户端模块格式写：
  *   window.__ModuleLoader__.load({ id, factory(require) { ... } })
- * 其中 id 必须**等于包名**，React 从模块表里 require，不打包第二份。
+ *
+ * ⚠️⚠️ id 必须**精确等于包名** `dsh-bnnbotbox-ui`（2026-12-05 踩过）。
+ *   本文件是从业务包复制过来的，复制后包名改了但 id 忘了改，
+ *   症状是：宿主端点 200、挂载日志 mounted、但设置页**就是不出现**。
+ *   因为模块表按包名索引，id 对不上就没人认领这个模块。
  *
  * 做三件事：
- *   ① 向 `settings.section` 注册一页（label 走 locale，不写死中文）
- *   ② 拉 GET /api/bnnbotbox/config 拿白名单字段和当前值
- *   ③ 改完 POST 回去（宿主用 configEditor 保存，不是手改 YAML）
- *
- * ⚠️ 保存会让插件重启：这些字段都不是 volatile，宿主会重建插件实例。
- *    页面要如实提示，不能让人以为"点了就悄悄生效"。
+ *   ① 向 `settings.section` 注册一页
+ *   ② 拉 GET /bnnbotbox/config 拿白名单字段和当前值
+ *   ③ 改完 POST 回去
  */
 window.__ModuleLoader__.load({
   id: 'dsh-bnnbotbox',
