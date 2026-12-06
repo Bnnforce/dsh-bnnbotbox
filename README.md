@@ -1,66 +1,6 @@
 # dsh-bnnbotbox
 
-![version](https://img.shields.io/badge/version-3.16.0-blue)
-![license](https://img.shields.io/badge/license-MIT-green)
-![platform](https://img.shields.io/badge/platform-Android%20%7C%20Linux-lightgrey)
-
-
 QQ 机器人的人格与记忆一体化插件，为 [DeepSeek Harness](https://github.com/deepseek-ai) 设计。
-
-**她住在你的 QQ 群里**：有稳定人格、记得住人、会主动说话、表情包和贴纸都看得懂。
-
-<p align="center">
-  <img src="docs/screenshots/03-chat.jpg" width="46%" alt="群聊对话：@她之后的自然回复">
-  <img src="docs/screenshots/04-status.jpg" width="46%" alt="~ 命令查看她的当前情绪状态">
-</p>
-
-> 左：@ 她之后的自然回复（会引用你上一条）。右：`/状态` 看她的八维情绪。
-
----
-
-## 30 秒跑起来
-
-如果你已经把 DSH 装好了，一条命令：
-
-```bash
-dsh plugin --profile web add dsh-bnnbotbox
-```
-
-然后在 DSH 设置 → **BnnBot 记忆与人格** 里配 8 项常用开关（记忆、自动记人、主动说话…）。
-
-> 还没装 DSH？先看 [BnnBot-Suite](https://github.com/Bnnforce/BnnBot-Suite) ——
-> 那里有从零开始的一键安装，包含 QQ 机器人申请步骤。
-
----
-
-## 它能做什么
-
-| 能力 | 说明 |
-|---|---|
-| **稳定人格** | 角色卡 + 规则，换群可以换人格，每个群互不干扰 |
-| **记得住人** | 人物卡自动建档，越聊越熟；语义召回按"相关度 × 时间 × 重要度"选记忆 |
-| **主动说话** | 按时间窗自己开口（一天最多 3 次），不会刷屏 |
-| **看得懂** | 表情、贴纸、图片、引用回复都能理解 |
-| **有边界** | 8 个安全标记强制在规则里，做不到不让装 |
-
----
-
-## 为什么是纯 Markdown
-
-她的人格卡、记忆、素材**全是 `.md` 文件**，在 `人格/` 目录下：
-
-```
-人格/
-├── 角色卡/      她是谁
-├── 规则/        什么能做、什么不能
-├── 事实库/      她认识的作品（每部一个 md）
-├── 人生清单/    想做的事
-└── 黑话本/      群里的梗
-```
-
-**好处**：你能直接打开改，能用 git 管理，能备份，也能看明白她为什么这么说话。
-不用数据库、不用跑迁移、不用怕"导不出来"。
-
 
 > 由 `dsh-anti-ai-persona`（v2.6.0）与 `dsh-qq-memory`（v0.1.4）合并而来。
 
@@ -84,20 +24,6 @@ dsh plugin --profile web add dsh-bnnbotbox
 | **关系与新知** | 关系等级、新人识别、小脾气状态机 |
 | **画像抽取** | 从对话中沉淀用户偏好，写入画像文件 |
 | **Prompt 注入** | 16 个注入源 + 1000 字熔断预算 |
-| **情绪恢复** | 日级恢复 + 时间驱动回归（见下）|
-
-### 情绪会自己恢复（2026-12-02 新增）
-
-八维数值不是只降不升的。恢复分三层，对应人的三种节律：
-
-| 层 | 时长 | 驱动 | 涉及维度 |
-|---|---|---|---|
-| 短期情绪 | 分钟~小时 | 对话信号 + 回归 | 心情 / 联结 |
-| **日节律** | **天** | **睡眠/时间** | **精力 / 从容** |
-| 长期漂移 | 周~月 | 关系数据 | 亲近 / 耐心 / 自信 |
-
-**关键认知**：人的「体力」是睡一觉就满，不是靠聊天攒出来的。
-所以 `energy` 必须有日级恢复，否则一天下来必然崩。
 
 ### 记忆（memory）
 
@@ -164,51 +90,6 @@ dsh plugin add /path/to/dsh-bnnbotbox
 ---
 
 ## 配置
-
-有两种方式，**优先用设置面板**：
-
-### 设置面板（推荐）
-
-DSH → 设置 → **BnnBot 记忆与人格**。页面按分组展示 **54 项**可调配置（全部字段 57 个）：
-
-| 分组 | 大致内容 |
-|---|---|
-| 基础 | 总开关、自动建档、记忆召回、记忆沉淀、主动说话、写操作仅主人 |
-| 路径 | 记忆目录、QQ 数据根 |
-| 主动说话 | 每天次数、最小间隔、时间窗、跨链总配额 |
-| 记忆 | 召回预算、沉淀条数、维护间隔（**可读单位**）|
-| 心跳 | 节律、抖动、冷却、静默阈值 |
-
-> 保存会让插件重启一次（这些字段不是 volatile），页面会提示。
-
-### 时间配置用可读单位（2026-12-02）
-
-时间项不再显示裸毫秒数，而是「数字 + 单位下拉」：
-
-| 内部值 | 界面显示 |
-|---|---|
-| `21600000` | **6 小时** |
-| `86400000` | **1 天** |
-| `5400000` | **90 分钟** |
-
-自动选最大可整除的单位，右侧灰字补充 `= 21600000 ms` 和 `默认 6 小时`。
-
-为什么保留 `= N ms`：排查问题时看日志是毫秒，对得上。
-
-### 直接改配置（高级）
-
-其余字段改 `cordis.patch.yml` 里 `id: bnnbotbox` 那一行的 `config`：
-
-```yaml
-- id: bnnbotbox
-  config:
-    enabled: true
-    qqbotDataRoot: "/sdcard/DSH/Bot/dshqqbot"
-    memorySubdir: .qqbot-extensions/data/group-memory
-```
-
-改完整份配置文件要重启 DSH 才生效。常用冷门项的说明见 `lib/memory/config.js` 的注释。
-
 
 全部字段可留空，运行时自动解析。
 
@@ -321,25 +202,23 @@ lib/index.js
 
 ---
 
-## 源码结构
+## 源码结构（重要：TS 迁移进行中）
 
-本包由两个插件（dsh-anti-ai-persona + dsh-qq-memory）合并而来，**运行时只用 `lib/*.js`**，全部带完整中文注释、可直接阅读与修改。
+本包由两个插件合并而来，**TypeScript 迁移只完成了人格侧**。请按下面的方式理解仓库：
 
 | 目录 | 内容 | 状态 |
 |---|---|---|
-| `lib/` | **实际运行的代码**（99 个 `.js`） | ✅ 唯一源码，无构建 |
+| `src/` | TypeScript 源码（74 个 `.ts`） | ✅ 人格模块已迁移 |
+| `lib/` | **实际运行的代码**（94 个 `.js`） | ⚠️ 混合 |
 | `assets/` | 内置的最小默认人格 | ✅ |
 | `test/` | 测试（`.mjs`，直接跑，无构建） | ✅ |
 
-> 2026-11-25 起，早期 TypeScript 迁移残留的 `src/` 目录已删除——它无 tsconfig、无 build、
-> 不在 npm `files` 里、且内部 18 处断链不可编译，是纯负担。想改代码直接改 `lib/*.js`。
+`lib/` 里有两类文件，**必须区分**：
 
-`lib/` 里有两类文件（历史沿革，不影响现在使用）：
+1. **有 TS 源的**（77 个）— 由 `src/*.ts` 编译而来，改动应改 `src/` 再编译
+2. **没有 TS 源的**（17 个）— **这些 `.js` 就是源码，不是构建产物**
 
-1. **persona 侧**：早期有 TS 迁移蓝图，已删；现在 `.js` 就是源码
-2. **memory 侧**（17 个）：合并前 `dsh-qq-memory v0.1.4` 就是纯 JS，`.js` 带完整中文注释
-
-没有独立 TS 源的 17 个文件：
+没有源码的 17 个文件：
 
 ```
 lib/memory/                    11 个（整个记忆模块）
@@ -355,6 +234,7 @@ lib/shared/                     2 个（公共工具）
 > **为什么**：合并前 `dsh-qq-memory v0.1.4` 是纯 JS；合并时只把 persona 侧转成了 TS，
 > 记忆侧的 `.ts` 源码没有一并带过来（原仓库已不可考）。
 > 它的 `.js` 带完整中文注释、可直接阅读与修改，只是不是 TS。
+> 后续可以逐步迁移，但不影响现在使用。
 
 > 本目录的 `README.md` 已标注：`lib/memory/` 是**个人数据区**，改动前先读 [`PRIVACY.md`](PRIVACY.md)。
 
@@ -391,14 +271,30 @@ node test/run-all.mjs
 ---
 
 
+## 相关仓库
+
+| 仓库 | 作用 |
+|---|---|
+| [BnnBot-Suite](https://github.com/Bnnforce/BnnBot-Suite) | 套组部署总入口 |
+| [dsh-bnnbotbox](https://github.com/Bnnforce/dsh-bnnbotbox) **← 本仓库** | 人格 + 记忆插件 |
+| [dsh-bnnrealme](https://github.com/Bnnforce/dsh-bnnrealme) | 自治调度器 |
+| [dsh-qqbot-bnn-custom](https://github.com/Bnnforce/dsh-qqbot-bnn-custom) | 群聊玩法扩展包 |
+| [dsh-bnntasks-ui](https://github.com/Bnnforce/dsh-bnntasks-ui) | 任务中心面板 |
+
 ## 开发文档
 
-| 文档 | 讲什么 |
-|---|---|
-| [插件开发规范](docs/插件开发规范.md) | 目录结构 / 入口 / 配置 / 面板 / 测试 |
-| [插件开关规范](docs/插件开关规范.md) | 三层开关模型与血案录 |
+| 文档 |
+|---|
+| [插件开发规范](docs/插件开发规范.md) |
+| [插件开关规范](docs/插件开关规范.md) |
 ## 许可
 
 [MIT](LICENSE)
 
 角色相关素材（《崩坏3》及爱莉希雅）版权归 miHoYo 所有，本仓库不含任何素材。
+
+## 问题反馈
+
+发现 bug 或有建议，请提 Issue：
+
+<https://github.com/Bnnforce/dsh-bnnbotbox/issues>

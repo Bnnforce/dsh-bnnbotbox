@@ -499,6 +499,184 @@ window.__ModuleLoader__.load({
         );
       }
   
+
+    /* ──────────────────────────────────────────────────────────────
+     * 路径管理面板（2026-12-06 重做）
+     *
+     * 按用户需求改成「功能 → 路径」映射：
+     *   · 主键是**功能名**（人格卡 / 任务中心 / 黑话本…），不是裸路径
+     *   · 按 人格 / 数据 / 素材 / 系统 四组折叠显示
+     *   · 每项显示：名称、路径、类型、存在状态、说明
+     *   · 只有非系统项可编辑；系统项只读
+     * ────────────────────────────────────────────────────────────── */
+    const PATHS_API = '/bnnbotbox/paths';
+    const PATHS_ENSURE = '/bnnbotbox/paths/ensure';
+
+    /**
+     * 路径端点的专用请求（复用 token 逻辑，但打不同的 URL）。
+     *
+     * ★ 2026-12-06 修：原来直接调 request(url, opts) —— 但 request 的签名是
+     *   (method, patch) 且 URL 写死为 /bnnbotbox/config，
+     *   于是 paths 请求被当成「method=URL」发出 ⇒ 浏览器报
+     *   「'/bnnbotbox/paths' is not a valid HTTP method」。
+     *
+     * @param {string} url
+     * @param {object} [opts] { method, body }
+     */
+    async function pathsFetch(url, opts) {
+      const o = opts || {};
+      const method = String(o.method || 'GET').toUpperCase();
+      let tk = await ensureToken();
+      const doFetch = (token) => fetch(url, {
+        method,
+        headers: { 'x-bnn-token': token, 'content-type': 'application/json' },
+        body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+      });
+      let res = await doFetch(tk);
+      if (res.status === 403) {
+        tk = await ensureToken(true);
+        if (tk) res = await doFetch(tk);
+      }
+      return res;
+    }
+
+    const GROUPS = [
+      { id: 'persona', label: '人格', hint: '她是谁、怎么说话' },
+      { id: 'data', label: '数据', hint: '群聊积累的用户数据' },
+      { id: 'material', label: '素材', hint: '事件库、场景、美图' },
+      { id: 'system', label: '系统', hint: '运行必需，只读' },
+    ];
+
+    const PS = {
+      wrap: { display: 'flex', flexDirection: 'column', gap: 14, padding: '2px 0' },
+      group: { display: 'flex', flexDirection: 'column', gap: 2 },
+      ghead: { display: 'flex', alignItems: 'baseline', gap: 8, padding: '6px 0 4px', borderBottom: '1px solid rgba(128,128,128,.25)' },
+      gtitle: { fontSize: 13, fontWeight: 600 },
+      ghint: { fontSize: 10, opacity: .45 },
+      row: { display: 'flex', flexDirection: 'column', gap: 3, padding: '7px 0 7px 4px', borderBottom: '1px solid rgba(128,128,128,.08)' },
+      line1: { display: 'flex', alignItems: 'center', gap: 6 },
+      name: { fontSize: 12, fontWeight: 500, minWidth: 64, flexShrink: 0 },
+      badge: (ok) => ({ fontSize: 9, padding: '1px 5px', borderRadius: 3, flexShrink: 0, background: ok === true ? 'rgba(76,175,80,.15)' : ok === false ? 'rgba(244,67,54,.15)' : 'rgba(158,158,158,.15)', color: ok === true ? '#4caf50' : ok === false ? '#f44336' : '#9e9e9e' }),
+      kindTag: { fontSize: 9, opacity: .4, flexShrink: 0 },
+      input: { fontSize: 11, fontFamily: 'monospace', padding: '3px 6px', border: '1px solid rgba(128,128,128,.25)', borderRadius: 3, background: 'transparent', color: 'inherit', width: '100%', boxSizing: 'border-box' },
+      ro: { fontSize: 11, fontFamily: 'monospace', opacity: .55, padding: '3px 0', wordBreak: 'break-all' },
+      note: { fontSize: 10, opacity: .45, paddingLeft: 2 },
+      btn: { fontSize: 11, padding: '5px 11px', borderRadius: 3, border: '1px solid rgba(128,128,128,.28)', background: 'transparent', color: 'inherit', cursor: 'pointer' },
+      btnPrimary: { fontSize: 11, padding: '5px 11px', borderRadius: 3, border: 'none', background: '#e91e63', color: '#fff', cursor: 'pointer' },
+      hint: { fontSize: 11, opacity: .55, lineHeight: 1.6 },
+      warn: { fontSize: 11, padding: 8, borderRadius: 3, background: 'rgba(255,193,7,.12)', color: '#ff9800' },
+      ok: { fontSize: 11, padding: 8, borderRadius: 3, background: 'rgba(76,175,80,.12)', color: '#4caf50' },
+      err: { fontSize: 11, padding: 8, borderRadius: 3, background: 'rgba(244,67,54,.12)', color: '#f44336' },
+    };
+
+    function PathsPanel() {
+      const [state, setState] = React.useState({ loading: true, items: [], error: '' });
+      const [edit, setEdit] = React.useState({});
+      const [msg, setMsg] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+
+      const load = React.useCallback(async () => {
+        setState((s) => ({ ...s, loading: true, error: '' }));
+        try {
+          const res = await pathsFetch(PATHS_API);
+          const j = await res.json();
+          if (!j || !j.ok) throw new Error((j && j.error) || 'read-failed');
+          setState({ loading: false, items: j.items || [], error: '' });
+          setEdit({});
+        } catch (e) {
+          setState({ loading: false, items: [], error: String((e && e.message) || e) });
+        }
+      }, []);
+
+      React.useEffect(() => { load(); }, [load]);
+
+      async function save() {
+        const patch = {};
+        const byKey = {};
+        for (const it of state.items) byKey[it.key] = it;
+        for (const k of Object.keys(edit)) {
+          const cur = (byKey[k] && byKey[k].raw) || '';
+          const v = String(edit[k] || '').trim();
+          if (v && v !== cur) patch[k] = v;
+        }
+        if (!Object.keys(patch).length) { setMsg({ t: 'warn', m: '没有改动' }); return; }
+        setBusy(true);
+        try {
+          const res = await pathsFetch(PATHS_API, { method: 'POST', body: patch });
+          const j = await res.json();
+          if (!j || !j.ok) throw new Error((j && j.error) || 'save-failed');
+          const bad = (j.missing || []).map((x) => x.label || x.key);
+          setMsg({
+            t: bad.length ? 'warn' : 'ok',
+            m: bad.length ? ('已保存，但这些路径不存在：' + bad.join('、')) : '已保存，全部生效',
+          });
+          await load();
+        } catch (e) {
+          setMsg({ t: 'err', m: '保存失败：' + String((e && e.message) || e) });
+        } finally { setBusy(false); }
+      }
+
+      async function ensureDirs() {
+        const missing = state.items.filter((x) => x.exists === false).map((x) => x.key);
+        if (!missing.length) { setMsg({ t: 'ok', m: '没有缺失的目录' }); return; }
+        setBusy(true);
+        try {
+          const res = await pathsFetch(PATHS_ENSURE, { method: 'POST', body: { keys: missing } });
+          const j = await res.json();
+          if (!j || !j.ok) throw new Error((j && j.error) || 'ensure-failed');
+          setMsg({ t: 'ok', m: '已创建 ' + ((j.created && j.created.length) || 0) + ' 个目录' });
+          await load();
+        } catch (e) {
+          setMsg({ t: 'err', m: '创建失败：' + String((e && e.message) || e) });
+        } finally { setBusy(false); }
+      }
+
+      if (state.loading) return h('div', { style: PS.hint }, '读取路径中…');
+      if (state.error) return h('div', { style: PS.err }, '读不到路径：' + state.error);
+
+      const missingCount = state.items.filter((x) => x.exists === false).length;
+
+      return h('div', { style: PS.wrap },
+        h('div', { style: PS.hint },
+          '这张表告诉你「哪个功能存在哪个路径」。改完立即生效，不用重启。'),
+        missingCount > 0 && h('div', { style: PS.warn },
+          '有 ' + missingCount + ' 项路径不存在，点「创建缺失目录」可以一次补上。'),
+
+        GROUPS.map((g) => {
+          const items = state.items.filter((x) => x.group === g.id);
+          if (!items.length) return null;
+          return h('div', { key: g.id, style: PS.group },
+            h('div', { style: PS.ghead },
+              h('span', { style: PS.gtitle }, g.label),
+              h('span', { style: PS.ghint }, g.hint),
+            ),
+            items.map((it) => h('div', { key: it.key, style: PS.row },
+              h('div', { style: PS.line1 },
+                h('span', { style: PS.name }, it.label),
+                h('span', { style: PS.badge(it.exists) }, it.exists === true ? '存在' : it.exists === false ? '缺失' : '模板'),
+                h('span', { style: PS.kindTag }, it.kind === 'file' ? '文件' : it.kind === 'template' ? '模板' : '目录'),
+                it.readonly && h('span', { style: PS.kindTag }, '· 只读'),
+              ),
+              it.readonly
+                ? h('div', { style: PS.ro }, it.value)
+                : h('input', {
+                    style: PS.input,
+                    value: edit[it.key] !== undefined ? edit[it.key] : it.raw,
+                    onChange: (ev) => setEdit(Object.assign({}, edit, { [it.key]: ev.target.value })),
+                    spellCheck: false,
+                  }),
+              h('div', { style: PS.note }, it.note),
+            )),
+          );
+        }),
+
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 } },
+          h('button', { style: PS.btnPrimary, onClick: save, disabled: busy }, busy ? '保存中…' : '保存改动'),
+          h('button', { style: PS.btn, onClick: ensureDirs, disabled: busy }, '创建缺失目录'),
+          h('button', { style: PS.btn, onClick: load, disabled: busy }, '重新读取')),
+        msg && h('div', { style: msg.t === 'ok' ? PS.ok : msg.t === 'warn' ? PS.warn : PS.err }, msg.m));
+    }
+
       return {
         inject: ['slots'],
         apply(ctx) {
@@ -508,6 +686,17 @@ window.__ModuleLoader__.load({
             order: 30,
             label: () => 'BnnBot 记忆与人格',
           }, Section));
+
+          // ★ 2026-12-06：路径管理（独立一页）
+          //   为什么单独一页：现有页是「行为配置」，错了不会坏；
+          //   路径是「基础设施」，改错会导致全系统找不到文件。
+          //   分开能让危险操作更醒目，也方便单独回滚。
+          ctx.slots.inject('settings.section', () => ctx.slots.register({
+            name: 'settings.section',
+            id: 'bnnbotbox-paths',
+            order: 55,
+            label: () => '路径管理',
+          }, PathsPanel));
         },
       };
     },

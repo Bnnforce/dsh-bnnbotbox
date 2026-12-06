@@ -4,206 +4,76 @@
 
 ---
 
-## [3.17.0] - 2026-12-06
+## [3.18.0] - 2026-12-06
 
-### 新增 — 按需提示注入桥（双钩子接力）
+### 新增 — 路径管理器
 
-把扩展包侧的 `her-taste-hint` 迁到插件，用两个钩子接力实现「命中才注入」。
+设置页新增独立一页 **「路径管理」**，以**功能**为主键列出「哪个功能存在哪个路径」。
 
-### 为什么需要
+**24 项功能，分 4 组：**
 
-插件侧的两个钩子各缺一半能力：
-
-| 钩子 | 能读用户消息 | 能改 prompt |
+| 分组 | 项数 | 内容 |
 |---|---|---|
-| `session/event` | ✅ | ❌ |
-| `system-prompt/assemble` | ❌ | ✅ |
+| 人格 | 7 | 角色卡 / 规则 / 人格配置 / 事实库 / 人生清单 / 黑话本 / 模板 |
+| 数据 | 6 | 日记 / 积分 / 小店 / 关系 / 群记忆 / 任务中心 |
+| 素材 | 5 | 事件库 / 场景 / 美图库 / 输出 / 归档 |
+| 系统 | 6 | 工作区根 / 运行时 / Bot 目录 / qqbot 数据根 / 扩展数据 / 扩展包（只读） |
 
-「按需注入」需要同时具备两者，所以用接力：
+**三个端点：**
 
-```
-① session/event 收到用户消息
-     → hintFor(text) 命中就存 pending（按会话隔离 + 2 分钟 TTL）
-
-② system-prompt/assemble 被调用
-     → 消费 pending，追加一个 section（末尾=权重最高）
-     → 注入后立即删除（只生效一轮）
-```
-
-### 实测验证
-
-| 场景 | 结果 |
-|---|---|
-| 问喜好 → 注入 `her_taste` | ✅ |
-| 问作品 → 注入 `work_fact` | ✅ |
-| 聊日常 → 不注入 | ✅ |
-| 群会话 vs Web 会话 | ✅ 完全不串 |
-| 只生效一次 | ✅ |
-| dispose 清理 | ✅ 无残留 |
-
-单测：`维护/04-测试/mock-hint-bridge.mjs`（31 条断言）
-
-### A/B 对照：hint 的真实价值
-
-同一句「你喜欢什么歌呀？」：
-
-| 组 | 她的回答 |
-|---|---|
-| 无 hint | 「歌呀……得看那天是什么天气呢。晴天一首，下雨天又是另一首哦。」 |
-| 有 hint | 「歌呀……这个还真一下想不起来呢。你先说，你最近在听什么？」 |
-
-**结论**：hint 的价值不是「让她知道答案」，而是「**让她知道自己不知道**」。
-没 hint 时模型会编一个听起来像样但没内容的回答；有 hint 时才承认不记得。
-
-### 迁移策略（三步走）
-
-| 步骤 | 状态 | 说明 |
+| 方法 | 路径 | 作用 |
 |---|---|---|
-| ① 插件侧已搬 + 扩展包侧保留 | **现在** | 双保险，可能重复注入 |
-| ② 验证稳定后停扩展包侧 | 待执行 | 设 `BNN_HINT_IN_PLUGIN=1` |
-| ③ 出问题恢复扩展包侧 | 兜底 | 不设该变量即可 |
+| GET | `/bnnbotbox/paths` | 返回 24 项功能路径 |
+| POST | `/bnnbotbox/paths` | 改路径（白名单键） |
+| POST | `/bnnbotbox/paths/ensure` | 一键创建缺失目录 |
 
-扩展包侧已加环境变量开关，不需要改代码就能切回。
+**三层优先级**：环境变量 > 用户配置（`state/paths.json`）> 自动推导。
 
-### 已迁移的 3 种 hint
+**占位符**：`{WS}` 工作区根、`{RUNTIME}` 运行时根、`{gid}` 群号、`{persona}` 人格名。
 
-| hint | 触发条件 | 数据源 |
-|---|---|---|
-| **工具提醒**（her_taste / work_fact） | 命中喜好/作品句式 | 无（纯正则） |
-| **黑话内联**（slang） | 群里聊日常时 | `{DATA_ROOT}/.qqbot-extensions/data/黑话本/{gid}/黑话.md` |
-| **生活流**（life-stream） | 问「你今天做什么」 | `{DATA_ROOT}/.qqbot-extensions/data/life-stream/{gid}/today.jsonl` |
+### 修复 — 工作区分区后的路径推导
 
-三者**互不冲突**，按优先级依次尝试：工具提醒 > 黑话 > 生活流。
+工作区从 `{WS}/Bot/` 改成 `{WS}/01-运行时/Bot/` 后，多处路径推导失效：
 
-实测 4 个场景全过（含「无关话题不注入」）。
-
-### 再迁移 memory-assoc-hint
-
-新增 `lib/persona/memory-hint-data.js`（只读聚合层，约 130 行）：
-
-  · `readSlang`      读黑话本
-  · `readChronicle`  读群史
-  · `readRelations`  读关系三维
-  · `hintFor`        生成「你还能查：N 个群黑话、M 段群史」
-
-注入样例：`（你还能查：3 个群黑话、2 段群史。想到相关的就用 memory_query 查一下，别硬编）`
-节流：同群 10 分钟一次。
-
-### 唯一不迁移：persona-group-overlay
-
-实测发现**插件侧早就做了同样的事**（`prompt-injector.js` 的 `buildAnchorText`：
-读 guideline + overlay + 高光，合成一段注入 sections 末尾）。
-
-扩展包那个做的是同一件事。**再搬一遍 = 人格被注入两次**，比现在更糟。
-
-### 迁移总结
-
-| hint | 状态 |
+| 问题 | 修法 |
 |---|---|
-| her-taste-hint | ✅ 已迁 |
-| slang-inline | ✅ 已迁 |
-| life-stream-hint | ✅ 已迁 |
-| memory-assoc-hint | ✅ 已迁 |
-| persona-group-overlay | ❌ 插件已有等价实现，不该迁 |
+| `WORKSPACE_ROOT = dirname(dirname(DATA_ROOT))` 算错 | 改成逐层向上找 `Bot` 目录 |
+| `~/.dsh-qqbot` 字面量（5 处） | 改成空串走推导链 |
+| `process.cwd()` 依赖（进程 cwd ≠ 工作区） | 加「工作区候选」提前 |
+| 169 处硬编码 `/sdcard/DSH/Bot` | 批量替换成新路径 |
 
-**4 个已迁 / 1 个证明不该迁。**
+### 修复 — `token` 类型 bug 导致 paths 端点恒 403
 
-### 4 类 hint 的优先级
-
-```
-① 工具提醒（her_taste / work_fact）  命中句式
-② 黑话内联                          有黑话本
-③ 生活流                            问「你今天做什么」+ 30min
-④ 记忆联想                          10min 节流
+```js
+const token = settingsToken();   // 字符串
+const expect = String(token() || '').trim();  // ❌ token() 抛 TypeError
+catch { return false; }                        // ❌ 异常被吞，永远 403
 ```
 
-**每轮只注入一条**（第一个命中的赢），避免 token 爆炸。
+**现在**：`String(token || '')`。
 
-评估后**不搬**，因为它们都依赖扩展包侧的数据源：
+### 修复 — 静默失败治理（5 处高风险守卫）
 
-| hint | 依赖 |
+| 函数 | 问题 |
 |---|---|
-| `slang-inline` | 黑话本（扩展包读） |
-| `memory-assoc-hint` | 记忆卡片系统（R4 内部） |
-| `persona-group-overlay` | 群级人格覆盖文件 |
-| `life-stream-hint` | 生活流状态（扩展包写） |
+| `isEngineAlive()` | 决定是否接管调度，异常时静默 false |
+| `isEngineDriving()` | 同上 |
+| `allowedImagePath()` | 安全守卫，异常时静默拒绝无日志 |
+| `isQqAgent()` | 决定是否注入，异常时静默 false |
+| `isValidQqbotRoot()` | 路径判定，异常时静默 false |
 
-搬要复制数据读取逻辑，维护成本翻倍。**保持现状更合理。**
+**改法**：行为不变（仍是保守值），但异常时打 debug 日志。
+
+### 新增 — 开源上架资源
+
+- `locale/zh.json` + `locale/en.json`（插件管理页显示中文标题）
+- `icon.svg`（插件图标）
+- `package.json` 补 `./locale/*.json` 和 `./icon` 导出
 
 ### 文档
 
-新增 `docs/插件开发规范.md`、`docs/插件开关规范.md`，README 加索引。
-
----
-## [3.16.0] - 2026-12-05
-
-### 修复 — 设置面板在 `enabled: false` 时消失
-
-**现象**：L1 总开关关闭后，宿主端点 `/bnnbotbox/handshake` 仍返回 200，
-但**浏览器里的设置页 UI 不出现**。
-
-「只测端点会以为没问题。端点通 ≠ UI 出现。」
-
-### 根因
-
-DSH 的客户端模块加载器：
-
-```js
-// @deepseek-ai/dsh-client-modules/lib/index.js
-for (const entry of entries) {
-  if (entry.fiber === void 0 || entry.disabled) continue;   // 跳过
-}
-```
-
-`enabled: false` 时 `apply()` 提前 `return` ⇒ fiber 未建立 ⇒ 客户端模块被跳过。
-
-「业务全停 + 面板保留」需要同时满足：业务不执行（要 return）、fiber 要建立（不能 return）。
-**这两条互斥。**
-
-### 修法
-
-按官方规范（`dsh-doc/references/ui-plugin.md`）重排 `apply()` 顺序：
-
-```js
-export function apply(ctx, rawConfig) {
-  // ① 先挂面板（无条件，在 enabled 判断之前）
-  ensureSettingsRoute(ctx, rawConfig, logger);
-
-  // ② 再判开关
-  if (!masterEnabled) {
-    logger.info('业务全停，面板由上面的调用保证可用');
-    return;
-  }
-
-  // ③ 业务…
-}
-```
-
-### 顺带修正
-
-**设置面板端点与 UI 重新合并进本包**（此前试验性拆成 `dsh-bnnbotbox-ui`，已撤回）。
-官方规范是「一个包 = 两个组件」：
-
-```
-dsh-bnnbotbox/
-├── index.js          ← 宿主：业务 + HTTP 端点
-├── client.js         ← UI：设置页面板
-└── package.json      ← dsh.client + exports["./client"]
-```
-
-### 实机验证
-
-| 场景 | 业务包 | UI 端点 | 配置读取 |
-|---|---|---|---|
-| 业务开 | `enabled: true` | 200 ✅ | 54 项 / 7 分组 ✅ |
-| **业务关** | **`enabled: false`** | **200 ✅** | **54 项 / 7 分组 ✅** |
-
-### 踩过的坑（已写进 `插件开关规范.md` 第十一节）
-
-1. 路由注册必须 `webCtx.effect(() => register({...}))` —— 直接 register 会被立刻清理
-2. 必须传对象 `{ kind:'exact', path, handler }`，位置参数不生效
-3. 同源判定不能「没 Origin 就拒」—— 真正的防线是令牌
-4. `client.js` 的 `id` 必须精确等于包名
+- `docs/插件开发规范.md`
+- `docs/插件开关规范.md`
 
 ---
 ## [3.15.0] - 2026-12-03
