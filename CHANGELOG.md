@@ -65,7 +65,19 @@
 
 扩展包侧已加环境变量开关，不需要改代码就能切回。
 
-### 其余 4 个 hint 未迁移
+### 已迁移的 3 种 hint
+
+| hint | 触发条件 | 数据源 |
+|---|---|---|
+| **工具提醒**（her_taste / work_fact） | 命中喜好/作品句式 | 无（纯正则） |
+| **黑话内联**（slang） | 群里聊日常时 | `{DATA_ROOT}/.qqbot-extensions/data/黑话本/{gid}/黑话.md` |
+| **生活流**（life-stream） | 问「你今天做什么」 | `{DATA_ROOT}/.qqbot-extensions/data/life-stream/{gid}/today.jsonl` |
+
+三者**互不冲突**，按优先级依次尝试：工具提醒 > 黑话 > 生活流。
+
+实测 4 个场景全过（含「无关话题不注入」）。
+
+### 其余 2 个 hint 未迁移
 
 评估后**不搬**，因为它们都依赖扩展包侧的数据源：
 
