@@ -77,7 +77,47 @@
 
 实测 4 个场景全过（含「无关话题不注入」）。
 
-### 其余 2 个 hint 未迁移
+### 再迁移 memory-assoc-hint
+
+新增 `lib/persona/memory-hint-data.js`（只读聚合层，约 130 行）：
+
+  · `readSlang`      读黑话本
+  · `readChronicle`  读群史
+  · `readRelations`  读关系三维
+  · `hintFor`        生成「你还能查：N 个群黑话、M 段群史」
+
+注入样例：`（你还能查：3 个群黑话、2 段群史。想到相关的就用 memory_query 查一下，别硬编）`
+节流：同群 10 分钟一次。
+
+### 唯一不迁移：persona-group-overlay
+
+实测发现**插件侧早就做了同样的事**（`prompt-injector.js` 的 `buildAnchorText`：
+读 guideline + overlay + 高光，合成一段注入 sections 末尾）。
+
+扩展包那个做的是同一件事。**再搬一遍 = 人格被注入两次**，比现在更糟。
+
+### 迁移总结
+
+| hint | 状态 |
+|---|---|
+| her-taste-hint | ✅ 已迁 |
+| slang-inline | ✅ 已迁 |
+| life-stream-hint | ✅ 已迁 |
+| memory-assoc-hint | ✅ 已迁 |
+| persona-group-overlay | ❌ 插件已有等价实现，不该迁 |
+
+**4 个已迁 / 1 个证明不该迁。**
+
+### 4 类 hint 的优先级
+
+```
+① 工具提醒（her_taste / work_fact）  命中句式
+② 黑话内联                          有黑话本
+③ 生活流                            问「你今天做什么」+ 30min
+④ 记忆联想                          10min 节流
+```
+
+**每轮只注入一条**（第一个命中的赢），避免 token 爆炸。
 
 评估后**不搬**，因为它们都依赖扩展包侧的数据源：
 
