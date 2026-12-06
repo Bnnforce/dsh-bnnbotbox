@@ -1,5 +1,10 @@
 # dsh-bnnbotbox
 
+![version](https://img.shields.io/badge/version-3.16.0-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
+![platform](https://img.shields.io/badge/platform-Android%20%7C%20Linux-lightgrey)
+
+
 QQ 机器人的人格与记忆一体化插件，为 [DeepSeek Harness](https://github.com/deepseek-ai) 设计。
 
 **她住在你的 QQ 群里**：有稳定人格、记得住人、会主动说话、表情包和贴纸都看得懂。
