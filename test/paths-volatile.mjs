@@ -45,7 +45,7 @@ console.log('V1 String() 会毁掉包装对象（证明必须解包）');
 
 console.log('\nV2 解包后路径正确');
 {
-  const real = '/storage/emulated/0/DSH/Bot/dshqqbot';
+  const real = '/storage/emulated/0/DSH/01-运行时/Bot/dshqqbot';
   const wrapped = { get: () => real };
   const got = resolveQqbotDataRoot({ explicit: unwrapVolatile(wrapped) });
   ok(got === real, `包装对象解包后得到真实路径（实际 ${got}）`);
@@ -54,7 +54,7 @@ console.log('\nV2 解包后路径正确');
 
 console.log('\nV3 各种输入形态都不退化');
 {
-  const real = '/storage/emulated/0/DSH/Bot/dshqqbot';
+  const real = '/storage/emulated/0/DSH/01-运行时/Bot/dshqqbot';
   for (const [label, v] of [
     ['普通字符串', real],
     ['undefined', undefined],
