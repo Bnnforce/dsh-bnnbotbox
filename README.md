@@ -270,8 +270,31 @@ node test/run-all.mjs
 
 ---
 
+
+## 相关仓库
+
+| 仓库 | 作用 |
+|---|---|
+| [BnnBot-Suite](https://github.com/Bnnforce/BnnBot-Suite) | 套组部署总入口 |
+| [dsh-bnnbotbox](https://github.com/Bnnforce/dsh-bnnbotbox) **← 本仓库** | 人格 + 记忆插件 |
+| [dsh-bnnrealme](https://github.com/Bnnforce/dsh-bnnrealme) | 自治调度器 |
+| [dsh-qqbot-bnn-custom](https://github.com/Bnnforce/dsh-qqbot-bnn-custom) | 群聊玩法扩展包 |
+| [dsh-bnntasks-ui](https://github.com/Bnnforce/dsh-bnntasks-ui) | 任务中心面板 |
+
+## 开发文档
+
+| 文档 |
+|---|
+| [插件开发规范](docs/插件开发规范.md) |
+| [插件开关规范](docs/插件开关规范.md) |
 ## 许可
 
 [MIT](LICENSE)
 
 角色相关素材（《崩坏3》及爱莉希雅）版权归 miHoYo 所有，本仓库不含任何素材。
+
+## 问题反馈
+
+发现 bug 或有建议，请提 Issue：
+
+<https://github.com/Bnnforce/dsh-bnnbotbox/issues>
