@@ -4,6 +4,87 @@
 
 ---
 
+## [3.19.0] - 2026-12-08
+
+### 一句话：拿到「建独立会话」的能力，并把 DSH 的运行时上下文注进去掉
+
+### ① inject 加 `sessionController` —— 之前误判为「要改上游」
+
+**背景**：扩展包要「不占用群聊会话地跑后台任务」（写日记/写群史/自主维护/造物）。
+这需要 `sessionController.createSession()`。
+
+**此前的错误判断**：探针显示 `ctx.get('sessionController')` 恒 `undefined`，
+一度以为 hooks 拿不到这个服务、必须让上游加能力（还为此提了个 PR）。
+
+**真相**（读 `dsh-cordis-host-runner/lib/index.js:627` 的 `denyRead`）：
+
+```js
+if (ctx.get(prop) !== void 0)
+  return rejectGuard(reportFailure,
+    \`service "\${prop}" is not injected. Declare it: inject: ['\${prop}', …]\`);
+```
+
+**沙箱 ctx 只暴露声明过 `inject` 的服务。** 这是 cordis 的依赖契约，不是权限限制。
+
+加声明后探针立刻翻转：
+
+| 服务 | 加 inject 前 | 加之后 |
+|---|---|---|
+| `sessionController` | undefined | **OK + createSession** |
+| `workspaceRegistry` | undefined | **OK** |
+| `agents` | undefined | **OK** |
+
+### ② 挂 `sessionController` 全局桥
+
+扩展包是 hook，**没有 inject 概念**，拿不到这个服务。
+所以和 llm 桥同款做法，挂到 `globalThis[Symbol.for('bnnbotbox.sessionController.v1')]`。
+
+拿不到就跳过（扩展会自动回落 `wakeTo`，不影响现有功能）。
+
+### ③ 关闭 DSH 的 runtime context 注入
+
+**问题**：每次请求都注入一大块 `runtime-context`（含 `AGENTS.md`、`skill-catalog`、
+环境信息）。对「在 QQ 群里聊天的人格」是纯噪音——AGENTS.md 讲的是
+「改文件要备份、提交前跑测试」，她聊天用不上，反而容易用开发者口吻说话。
+
+**做法**：调框架自带的 `SystemPrompt.suppressRuntimeContext()`
+（见 `dsh-system-prompt/lib/index.js:291`）。
+
+**为什么用这个而不是拦消息**：
+- 拦消息是「生成了再删」——token 照算；suppress 是**根本不生成**
+- 不依赖 `agent/pre-step` 的注册顺序（那条路踩了很久：waterfall 按注册序从前往后，
+  qqbot 先注册包在外层，它在自己的 `next()` 之后才注入，内层钩子看不到）
+
+### ④ 兜底：`agent/pre-step` 过滤几个 inject 源
+
+`suppressRuntimeContext` 管不到 qqbot 自己注入的块，所以还留了一道 kind 过滤：
+
+```js
+const DROP_KINDS = new Set(['runtime-context', 'time-context', 'qqbot:self-memo']);
+```
+
+> `time-context` 是独立包 `@deepseek-ai/dsh-time-context` 提供的，
+> 内容与 qqbot 每条消息自带的时间戳重复，且「Browser time zone: unavailable」
+> 那句会让她在群里问「你在哪个时区」。实测 suppress 管不到它（它是 sessionProjection），
+> 只能靠这道 kind 过滤；但因它在 qqbot 注入之后，效果有限——**已知问题**。
+
+### ⑤ 探针默认关闭
+
+排查期间加的探针（`applyEnter` / `preStep` / `suppressProbe` / `llmProbe` /
+`sessionControllerProbe`）全部保留但**默认不写文件**：
+
+```bash
+DSH_BNNBOTBOX_DEBUG=1   # 只有设了这个才真的落盘
+```
+
+### 验证
+
+- 插件模块可正常加载（`inject` / `apply` / `resolveConfig` 均导出）
+- `node test/run-all.mjs` **18 通过 / 0 失败**
+- 重启后实测：`runtime-context` 已从会话中消失
+
+---
+
 ## [3.18.1] - 2026-12-07
 
 ### 修复 — 路径管理器残留已下线的小店条目
