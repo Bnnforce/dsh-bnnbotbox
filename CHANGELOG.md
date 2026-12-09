@@ -4,6 +4,75 @@
 
 ---
 
+## [3.20.0] - 2026-12-09
+
+### 一句话：接管 dsh-bnnrealme 唯一在产出的部分（日报/自检/上游/重启），那个插件整体下线
+
+### 为什么迁
+
+主人要砍掉空转的自主链路。盘查 dsh-bnnrealme 后发现它**不是全无用处**：
+
+| 模块 | 实测 |
+|---|---|
+| `report.mjs` 日报 | ✅ **12-03 → 12-09 每天都有产出** |
+| `selfcheck.mjs` 自检 | ✅ 日报里在用（qqbot-preflight / check-release） |
+| `upstream.mjs` 上游检查 | ✅ 输出 1.13.48 → 1.13.50 |
+| `repo-sync.mjs` 版本同步 | ✅ upstream 依赖 |
+| `restart.mjs` 安全重启 | ✅ 保留（preflight + 备份 + 重启） |
+| `schedule.mjs` 调度 | ✅ 补跑 / 漂移感知 |
+| `autonomy.mjs` 自主编排 | ❌ 12-05 后无产出 |
+
+### 迁了什么
+
+新建 `lib/autopilot/`（8 个文件）：
+
+```
+paths.mjs      路径解析（数据目录改为 data/dsh-bnnbotbox）
+schedule.mjs   自适应调度
+report.mjs     日报生成
+selfcheck.mjs  自检
+upstream.mjs   上游升级检查
+repo-sync.mjs  版本声明同步
+restart.mjs    安全重启
+main.mjs       ★ 新写：串起上面几个 + 迁移旧数据
+```
+
+### 行为差异（相对旧实现）
+
+**① 只查不升**
+
+旧实现配置 `autoUpgrade=true` 时会**自动执行升级**。现在只写进日报，
+由主人决定 —— 「主人不在场时不能改用户插件目录」。
+
+**② 去掉 group-insight**
+
+那条链路在扩展包里已经没人消费，属于死代码。
+
+**③ 数据目录改名**
+
+`data/dsh-bnnrealme` → `data/dsh-bnnbotbox`。
+`migrateLegacyData()` 首次启动时自动搬 `schedule.json`（幂等）。
+
+### 实测
+
+```
+dailyRun() 真实执行：
+  耗时 12990 ms
+  自检: ❌ 失败（qqbot-preflight ✅ / check-release ❌）
+  上游: 1.13.48 → 1.13.50，决策 upgrade(patch)
+  日报: ✅ 已写
+```
+
+自检那个失败是真问题（`造物.mjs` 加载失败），已在下一版修掉。
+
+### 验证
+
+- 主插件可加载：`Config, apply, default, inject, name, resolveConfig`
+- autopilot 可加载，数据迁移幂等
+- `node test/run-all.mjs` **18 通过 / 0 失败**
+
+---
+
 ## [3.19.0] - 2026-12-08
 
 ### 一句话：拿到「建独立会话」的能力，并把 DSH 的运行时上下文注进去掉
