@@ -569,6 +569,146 @@ window.__ModuleLoader__.load({
       err: { fontSize: 11, padding: 8, borderRadius: 3, background: 'rgba(244,67,54,.12)', color: '#f44336' },
     };
 
+    // ══════════════════════════════════════════════════════════════════════════
+    // 记忆数据管理面板（2026-12-09）
+    //
+    //   盘点发现她的记忆散在 13 个来源、365 个文件里（事实库/日记/群记忆/
+    //   群史/关系/生活流...）。想看一眼「她记住我什么了」要翻十几个目录。
+    //
+    //   本面板：左侧列来源，右侧列文件，点文件看内容、可直接改并保存。
+    // ══════════════════════════════════════════════════════════════════════════
+    const MEMORY_API = '/bnnbotbox/memory';
+
+    const MS = {
+      wrap: { display: 'flex', flexDirection: 'column', gap: 10, padding: '2px 0' },
+      hint: { fontSize: 11, opacity: .55, lineHeight: 1.6 },
+      tabs: { display: 'flex', flexWrap: 'wrap', gap: 6, paddingBottom: 6, borderBottom: '1px solid rgba(128,128,128,.2)' },
+      tab: (on) => ({ fontSize: 11, padding: '4px 9px', borderRadius: 3, cursor: 'pointer', border: '1px solid ' + (on ? '#e91e63' : 'rgba(128,128,128,.25)'), background: on ? 'rgba(233,30,99,.12)' : 'transparent', color: 'inherit' }),
+      cnt: { fontSize: 9, opacity: .5, marginLeft: 3 },
+      listRow: (on) => ({ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 6px', borderRadius: 3, cursor: 'pointer', background: on ? 'rgba(128,128,128,.12)' : 'transparent', borderBottom: '1px solid rgba(128,128,128,.06)' }),
+      fname: { fontSize: 11, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      fsize: { fontSize: 9, opacity: .4, flexShrink: 0 },
+      area: { width: '100%', minHeight: 260, fontSize: 11, fontFamily: 'monospace', padding: 8, borderRadius: 3, border: '1px solid rgba(128,128,128,.25)', background: 'rgba(0,0,0,.15)', color: 'inherit', boxSizing: 'border-box', lineHeight: 1.6, resize: 'vertical' },
+      btn: { fontSize: 11, padding: '5px 11px', borderRadius: 3, border: '1px solid rgba(128,128,128,.28)', background: 'transparent', color: 'inherit', cursor: 'pointer' },
+      btnPrimary: { fontSize: 11, padding: '5px 11px', borderRadius: 3, border: 'none', background: '#e91e63', color: '#fff', cursor: 'pointer' },
+      ok: { fontSize: 11, padding: 8, borderRadius: 3, background: 'rgba(76,175,80,.12)', color: '#4caf50' },
+      err: { fontSize: 11, padding: 8, borderRadius: 3, background: 'rgba(244,67,54,.12)', color: '#f44336' },
+      warn: { fontSize: 11, padding: 8, borderRadius: 3, background: 'rgba(255,193,7,.12)', color: '#ff9800' },
+    };
+
+    function MemoryPanel() {
+      const [over, setOver] = React.useState({ loading: true, sources: [], total: null, error: '' });
+      const [tab, setTab] = React.useState('');
+      const [files, setFiles] = React.useState({ loading: false, list: [], error: '' });
+      const [cur, setCur] = React.useState(null);   // { path, rel, content, writable, size, truncated }
+      const [draft, setDraft] = React.useState('');
+      const [msg, setMsg] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+
+      const loadOver = React.useCallback(async () => {
+        setOver((s) => ({ ...s, loading: true, error: '' }));
+        try {
+          const res = await pathsFetch(MEMORY_API);
+          const j = await res.json();
+          if (!j || !j.ok) throw new Error((j && j.error) || 'read-failed');
+          setOver({ loading: false, sources: j.sources || [], total: j.total || null, error: '' });
+          if (!tab && j.sources && j.sources.length) setTab(j.sources[0].id);
+        } catch (e) {
+          setOver({ loading: false, sources: [], total: null, error: String((e && e.message) || e) });
+        }
+      }, [tab]);
+
+      React.useEffect(() => { loadOver(); }, []);
+      React.useEffect(() => { if (tab) { setCur(null); setDraft(''); setMsg(null); loadFiles(tab); } }, [tab]);
+
+      async function loadFiles(id) {
+        setFiles({ loading: true, list: [], error: '' });
+        try {
+          const res = await pathsFetch(MEMORY_API + '?source=' + encodeURIComponent(id));
+          const j = await res.json();
+          if (!j || !j.ok) throw new Error((j && j.error) || 'read-failed');
+          setFiles({ loading: false, list: j.files || [], error: '' });
+        } catch (e) {
+          setFiles({ loading: false, list: [], error: String((e && e.message) || e) });
+        }
+      }
+
+      async function openFile(f) {
+        setMsg(null);
+        try {
+          const res = await pathsFetch(MEMORY_API + '?source=' + encodeURIComponent(tab) + '&file=' + encodeURIComponent(f.path));
+          const j = await res.json();
+          if (!j || !j.ok) throw new Error((j && j.error) || 'read-failed');
+          setCur(j);
+          setDraft(String(j.content || ''));
+        } catch (e) { setMsg({ t: 'err', m: '读不到：' + String((e && e.message) || e) }); }
+      }
+
+      async function save() {
+        if (!cur) return;
+        setBusy(true);
+        try {
+          const res = await pathsFetch(MEMORY_API, { method: 'POST', body: { path: cur.path, content: draft } });
+          const j = await res.json();
+          if (!j || !j.ok) throw new Error((j && j.error) || 'save-failed');
+          setMsg({ t: 'ok', m: '已保存' + (j.backup ? '（原文件已备份）' : '') });
+          setCur({ ...cur, content: draft });
+        } catch (e) { setMsg({ t: 'err', m: '保存失败：' + String((e && e.message) || e) }); }
+        finally { setBusy(false); }
+      }
+
+      if (over.loading) return h('div', { style: MS.hint }, '扫描记忆数据中…');
+      if (over.error) return h('div', { style: MS.err }, '扫描失败：' + over.error);
+      if (!over.sources.length) return h('div', { style: MS.warn }, '没有找到记忆数据。');
+
+      const dirty = cur && draft !== String(cur.content || '');
+      const srcInfo = over.sources.find((s) => s.id === tab) || null;
+
+      return h('div', { style: MS.wrap },
+        h('div', { style: MS.hint },
+          '她记住的所有东西都在这里：' + (over.total ? over.total.files : 0) + ' 个文件，共 ' + (over.total ? (over.total.bytes / 1024 / 1024).toFixed(1) : 0) + ' MB。点来源 → 点文件 → 直接改。'),
+
+        h('div', { style: MS.tabs },
+          over.sources.map((s) => h('div', {
+            key: s.id, style: MS.tab(s.id === tab), onClick: () => setTab(s.id),
+          }, s.label, h('span', { style: MS.cnt }, String(s.files)))),
+        ),
+
+        srcInfo && h('div', { style: MS.hint }, srcInfo.desc),
+
+        msg && h('div', { style: msg.t === 'ok' ? MS.ok : msg.t === 'err' ? MS.err : MS.warn }, msg.m),
+
+        files.loading ? h('div', { style: MS.hint }, '读取文件列表…')
+          : files.error ? h('div', { style: MS.err }, files.error)
+          : !files.list.length ? h('div', { style: MS.hint }, '这个来源暂时没有文件。')
+          : h('div', { style: { display: 'flex', flexDirection: 'column', maxHeight: 220, overflowY: 'auto' } },
+              files.list.map((f) => h('div', {
+                key: f.path, style: MS.listRow(cur && cur.path === f.path), onClick: () => openFile(f),
+              }, h('span', { style: MS.fname }, f.rel), h('span', { style: MS.fsize }, (f.size / 1024).toFixed(1) + 'KB'))),
+            ),
+
+        cur && h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+          h('div', { style: MS.hint }, cur.rel + (cur.truncated ? '（文件过大，只显示前 2MB）' : '') + (cur.writable ? '' : ' · 只读')),
+          h('textarea', {
+            style: MS.area,
+            value: draft,
+            readOnly: !cur.writable,
+            onChange: (e) => setDraft(e.target.value),
+          }),
+          h('div', { style: { display: 'flex', gap: 8 } },
+            cur.writable && h('button', {
+              style: dirty && !busy ? MS.btnPrimary : MS.btn,
+              disabled: !dirty || busy,
+              onClick: save,
+            }, busy ? '保存中…' : (dirty ? '保存修改' : '没有改动')),
+            h('button', {
+              style: MS.btn,
+              onClick: () => { setCur(null); setDraft(''); setMsg(null); },
+            }, '关闭'),
+          ),
+        ),
+      );
+    }
     function PathsPanel() {
       const [state, setState] = React.useState({ loading: true, items: [], error: '' });
       const [edit, setEdit] = React.useState({});
@@ -697,6 +837,14 @@ window.__ModuleLoader__.load({
             order: 55,
             label: () => '路径管理',
           }, PathsPanel));
+
+          // 2026-12-09: 记忆数据管理（独立一页）
+          ctx.slots.inject('settings.section', () => ctx.slots.register({
+            name: 'settings.section',
+            id: 'bnnbotbox-memory',
+            order: 60,
+            label: () => '记忆数据',
+          }, MemoryPanel));
         },
       };
     },
