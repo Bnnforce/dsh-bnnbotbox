@@ -604,6 +604,8 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState('');
       const [msg, setMsg] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
+      const [sel, setSel] = React.useState([]);          // 勾选的绝对路径
+      const [confirmDel, setConfirmDel] = React.useState(false); // 删除二次确认
 
       const loadOver = React.useCallback(async () => {
         setOver((s) => ({ ...s, loading: true, error: '' }));
@@ -619,9 +621,10 @@ window.__ModuleLoader__.load({
       }, [tab]);
 
       React.useEffect(() => { loadOver(); }, []);
-      React.useEffect(() => { if (tab) { setCur(null); setDraft(''); setMsg(null); loadFiles(tab); } }, [tab]);
+      React.useEffect(() => { if (tab) { setCur(null); setDraft(''); setMsg(null); setSel([]); setConfirmDel(false); loadFiles(tab); } }, [tab]);
 
       async function loadFiles(id) {
+        setSel([]); setConfirmDel(false);
         setFiles({ loading: true, list: [], error: '' });
         try {
           const res = await pathsFetch(MEMORY_API + '?source=' + encodeURIComponent(id));
@@ -657,6 +660,26 @@ window.__ModuleLoader__.load({
         finally { setBusy(false); }
       }
 
+      function toggleSel(path) {
+        setSel((s) => s.includes(path) ? s.filter((x) => x !== path) : [...s, path]);
+      }
+
+      async function doDelete() {
+        if (!sel.length) return;
+        setBusy(true); setConfirmDel(false);
+        try {
+          const res = await pathsFetch(MEMORY_API, { method: 'POST', body: { action: 'delete', paths: sel } });
+          const j = await res.json();
+          if (!j || !j.ok) throw new Error((j && j.error) || 'delete-failed');
+          const del = (j.deleted || []).length;
+          const fail = (j.failed || []).length;
+          setMsg({ t: fail ? 'warn' : 'ok', m: '已删除 ' + del + ' 个文件（原文件在回收站，可找回）' + (fail ? '；失败 ' + fail + ' 个：' + (j.failed || []).map((x) => x.error).join('、') : '') });
+          if (cur && sel.includes(cur.path)) { setCur(null); setDraft(''); }
+          loadFiles(tab);
+        } catch (e) { setMsg({ t: 'err', m: '删除失败：' + String((e && e.message) || e) }); }
+        finally { setBusy(false); }
+      }
+
       if (over.loading) return h('div', { style: MS.hint }, '扫描记忆数据中…');
       if (over.error) return h('div', { style: MS.err }, '扫描失败：' + over.error);
       if (!over.sources.length) return h('div', { style: MS.warn }, '没有找到记忆数据。');
@@ -666,7 +689,7 @@ window.__ModuleLoader__.load({
 
       return h('div', { style: MS.wrap },
         h('div', { style: MS.hint },
-          '她记住的所有东西都在这里：' + (over.total ? over.total.files : 0) + ' 个文件，共 ' + (over.total ? (over.total.bytes / 1024 / 1024).toFixed(1) : 0) + ' MB。点来源 → 点文件 → 直接改。'),
+          '她记住的所有东西都在这里：' + (over.total ? over.total.files : 0) + ' 个文件，共 ' + (over.total ? (over.total.bytes / 1024 / 1024).toFixed(1) : 0) + ' MB。点来源 → 点文件 → 改；勾选可批量删除（先进回收站，可找回）。'),
 
         h('div', { style: MS.tabs },
           over.sources.map((s) => h('div', {
@@ -681,10 +704,33 @@ window.__ModuleLoader__.load({
         files.loading ? h('div', { style: MS.hint }, '读取文件列表…')
           : files.error ? h('div', { style: MS.err }, files.error)
           : !files.list.length ? h('div', { style: MS.hint }, '这个来源暂时没有文件。')
-          : h('div', { style: { display: 'flex', flexDirection: 'column', maxHeight: 220, overflowY: 'auto' } },
-              files.list.map((f) => h('div', {
-                key: f.path, style: MS.listRow(cur && cur.path === f.path), onClick: () => openFile(f),
-              }, h('span', { style: MS.fname }, f.rel), h('span', { style: MS.fsize }, (f.size / 1024).toFixed(1) + 'KB'))),
+          : h('div', { style: { width: '100%' } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '2px 0 4px', fontSize: 10, flexWrap: 'wrap' } },
+                h('label', { style: { display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', userSelect: 'none' } },
+                  h('input', { type: 'checkbox', checked: sel.length === files.list.length, onChange: (e) => setSel(e.target.checked ? files.list.map((x) => x.path) : []), style: { margin: 0, accentColor: '#e91e63' } }),
+                  '全选 ' + files.list.length + ' 个'),
+                sel.length > 0 && h('span', { style: { opacity: .6 } }, '已选 ' + sel.length + ' 个'),
+                sel.length > 0 && h('button', {
+                  style: confirmDel ? { ...MS.btn, borderColor: '#f44336', color: '#f44336', background: 'rgba(244,67,54,.1)' } : MS.btn,
+                  disabled: busy,
+                  onClick: () => { if (!confirmDel) { setConfirmDel(true); return; } doDelete(); },
+                }, confirmDel ? '再点一次确认删除' : '删除选中'),
+                confirmDel && h('button', { style: MS.btn, disabled: busy, onClick: () => setConfirmDel(false) }, '取消'),
+              ),
+              h('div', { style: { display: 'flex', flexDirection: 'column', maxHeight: 220, overflowY: 'auto' } },
+                files.list.map((f) => h('div', {
+                  key: f.path, style: MS.listRow(cur && cur.path === f.path), onClick: () => openFile(f),
+                },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: sel.includes(f.path),
+                    onClick: (e) => e.stopPropagation(),
+                    onChange: () => toggleSel(f.path),
+                    style: { margin: 0, flexShrink: 0, accentColor: '#e91e63' },
+                  }),
+                  h('span', { style: MS.fname }, f.rel),
+                  h('span', { style: MS.fsize }, (f.size / 1024).toFixed(1) + 'KB'))),
+              ),
             ),
 
         cur && h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
