@@ -4,6 +4,51 @@
 
 ---
 
+## [3.23.0] - 2026-12-09
+
+### 一句话：`qqbot:people-memo` 也进剔除名单 —— 上游那份不看时间，留给扩展自己那份
+
+### 背景
+
+小传（`qqbot:people-memo`）在 2026-12-08 被整个禁用，原因和 `qqbot:self-memo` 一模一样：
+上游 `recallLines()` **只按条数截断、完全不看条目日期**，
+实测 43 天前的「近期在改 XX」被当成现状每轮注入。
+
+2026-12-09 主人要求拉回来。恢复方案带**时效分层**：
+超 `maxAgeDays` 丢弃、超过 `stalePrefixDays` 加「（N 天前）」前缀 ——
+由 bnn-custom 的 `hooks/people-memo-inject.mjs` 实现，注入 kind 是 `qqbot:people-memo-ext`。
+
+### 改了什么
+
+`DROP_KINDS` 加一项 `qqbot:people-memo`：
+
+```js
+const DROP_KINDS = new Set([
+  'runtime-context', 'time-context',
+  'qqbot:self-memo',
+  'qqbot:people-memo',   // ← 新增
+]);
+```
+
+**不加 `qqbot:people-memo-ext`** —— 那是扩展新写的、看时间的那份，要留着。
+
+### 为什么两道保险都留
+
+| 层 | 位置 | 作用 |
+|---|---|---|
+| 本扩展 | `lib/index.js` pre-step | 上游若改了注入时机/条件，这里照样兜住 |
+| bnn-custom | `hooks/people-memo-inject.mjs` | 主动摘掉上游块，不依赖本扩展是否装载 |
+
+两层做的是同一件事，但失效条件不同：前者依赖 bnnbotbox 装着，后者依赖 bnn-custom 装着。
+装哪个都在。
+
+### 验证
+
+- `node --check lib/index.js` 通过
+- 确认未误把 `qqbot:people-memo-ext` 加进名单
+
+---
+
 ## [3.22.0] - 2026-12-09
 
 ### 新增：记忆面板多选 + 批量删除
