@@ -4,6 +4,83 @@
 
 ---
 
+## [3.24.0] - 2026-12-10
+
+### 一句话：llm 全局桥改成惰性 getter —— 修掉「日记一个月写不出一个字」
+
+### 问题
+
+日记任务连续一个月失败，`diary-diag.log` 里 180 次 `no-llm`：
+
+```
+[diary] no-llm ctx存在 hasGet=undefined bridge=absent
+```
+
+`bridge=absent` 说明扩展包读不到 llm 全局桥 —— 而桥本该由本插件挂上。
+
+### 根因（不是"拿不到服务"，是"挂桥的时机错了"）
+
+原实现：
+
+```js
+const llmSvc = ctx.llm ?? ctx.get?.('llm') ?? null;
+if (llmSvc && typeof llmSvc.stream === 'function') {
+  globalThis[KEY] = { llm: llmSvc, at: Date.now() };
+} else {
+  logger.warn?.('llm 服务不可用，未挂桥');
+}
+```
+
+**apply 时取一次，取到就挂、取不到就不挂。**
+
+而 `llm` 由 `dsh-llm` 在另一条 fiber 分支提供，与本插件的装载顺序**不保证**。
+apply 早于 llm 就绪 ⇒ 永久性没挂桥（这次没挂，后面也不会重试）。
+
+证据链：
+
+| 日期 | 探针 `llmProbe` | 编年史 narrative | 日记 |
+|---|---|---|---|
+| 12-08 | `{ctxLlm:"object"}` 挂上了 | 三次 `narrative-generated` 成功 | 仍失败（另一条路径） |
+| 12-09 起 | 无新记录 | 全部 `narrative-skip` | 全部 `bridge=absent` |
+
+同一进程里 bnnbotbox 的其它任务（memory-callback / life-stream）都正常 ——
+**插件在跑，只是那一刻 llm 还没就绪。**
+
+### 修法
+
+挂一个**带 getter 的对象**，每次读取时现取：
+
+```js
+const resolveLlm = () => {
+  try {
+    const s = ctx.llm ?? ctx.get?.('llm') ?? null;
+    return (s && typeof s.stream === 'function') ? s : null;
+  } catch { return null; }
+};
+globalThis[KEY] = {
+  get llm() { return resolveLlm(); },
+  at: Date.now(),
+};
+```
+
+- 装载顺序不再重要（什么时候读，什么时候取）
+- 热重载换了 llm 实例自动跟随
+- **外部契约不变**：仍是 `globalThis[Symbol.for('bnnbotbox.llm.v1')].llm`
+- 启动日志不再报"未挂桥"（桥一直在，只是可能暂时无服务）
+
+### 附带
+
+日记侧补了 `routeFromModelDefault()` 兜底路由（编年史早就有了，日记漏了）——
+`resolveDefaultRoute()` 走远程 typert 调用，实测会返回空；
+原来日记因此报 46 次 `no-route`。
+
+### 验证
+
+- `node --check` 通过
+- 需重启 DSH 生效（插件代码不热重载）
+
+---
+
 ## [3.23.0] - 2026-12-09
 
 ### 一句话：`qqbot:people-memo` 也进剔除名单 —— 上游那份不看时间，留给扩展自己那份
