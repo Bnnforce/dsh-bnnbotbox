@@ -4,6 +4,32 @@
 
 ---
 
+## [3.26.0] - 2026-12-10
+
+### 一句话：删掉自我进化/锚点/止损这一组死模块 + 遗留备份目录
+
+### 删除（6 个，零引用、零 export）
+
+`lib/persona/r4/` 下：
+`anchor.js`（外部锚点 R10）、`circuit-breaker.js`（硬止损 R10）、
+`evolution-auto.js`（自我进化 C 档）、`evolution-feedback.js`（Feedback Agent）、
+`evolution-proposal.js`（自我进化 B 档）、`feedback-evolve.js`（评测器共同进化）
+
+这 6 个互相引用成环，但**没有任何外部入口引用它们**（`r4/index.js` 不 export、`persona/index.js` 不提）。
+属于 R8–R10 的"自动改自己"实验，已不在运行链上。
+
+### 另删
+
+`.bak-dataroot/`（273 KB）—— 旧数据根备份，非运行时代码。
+
+### 验证
+
+- `node --check lib/index.js` 通过
+- 全量回归 12/12
+- 需重启 DSH 生效
+
+---
+
 ## [3.25.0] - 2026-12-10
 
 ### 一句话：自治链路（autopilot）整体删除 —— 含日报/自检/上游检查
