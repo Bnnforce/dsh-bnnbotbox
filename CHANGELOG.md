@@ -4,6 +4,36 @@
 
 ---
 
+## [3.25.0] - 2026-12-10
+
+### 一句话：自治链路（autopilot）整体删除 —— 含日报/自检/上游检查
+
+主人 2026-12-10 定：`plugin-autopilot-daily` 已关，链路代码不留。
+
+### 删了什么
+
+- `lib/autopilot/` 整个目录（main / paths / repo-sync / report / restart / schedule / selfcheck / upstream）
+- `lib/index.js` 里那段「自治链路（从 dsh-bnnrealme 迁入）」的 import + registerAutopilot IIFE
+- 数据侧 `{pluginDataRoot}/schedule.json`（autopilot 的调度状态）
+
+### 说明
+
+这段链路被删前**已经没有任何产出**：
+- `Bot/维护/autopilot/日报/` 目录从未创建过（日报一次没写）
+- 任务 `plugin-autopilot-daily` 已停用
+
+它不是单纯的空转模块 —— 里面确实写着日报/自检/上游升级检查的**能力**，
+但既然主任务停了、日报目录从来没生成过，留着就是死代码。
+
+要恢复需从 git 历史取回 `lib/autopilot/` + index.js 的注册段。
+
+### 验证
+
+- `node --check lib/index.js` 通过
+- 需重启 DSH 生效
+
+---
+
 ## [3.24.0] - 2026-12-10
 
 ### 一句话：llm 全局桥改成惰性 getter —— 修掉「日记一个月写不出一个字」
